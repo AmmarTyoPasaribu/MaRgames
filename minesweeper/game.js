@@ -1,634 +1,229 @@
-/* =============================================
-   MINESWEEPER GAME — by MaRnevorget
-   Game Engine + Stats + Sound Effects
-   Pure vanilla JS, zero dependencies
-   ============================================= */
+/* Minesweeper — fixes: tap-to-reveal works on touch screens (no more preventDefault on touchstart),
+ * cell size recalculates on rotate/resize, Hard board can be zoomed and panned instead of overflowing.
+ * Adds a "no guessing" generator (every board solvable by logic), flag-mode toggle and chording. */
+import { boot } from '../core/shell.js';
 
-(() => {
-  'use strict';
+const DIFF = { easy: [9, 9, 10], medium: [16, 16, 40], hard: [16, 30, 99] };
 
-  // ─── CONFIG ──────────────────────────────
-  const DIFF = {
-    easy:   { rows: 9,  cols: 9,  mines: 10, label: 'Easy' },
-    medium: { rows: 16, cols: 16, mines: 40, label: 'Medium' },
-    hard:   { rows: 16, cols: 30, mines: 99, label: 'Hard' },
+/* ---------- logic solver used by the no-guess generator ---------- */
+function neighbours(r, c, R, C) {
+  const out = [];
+  for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+    if (!dr && !dc) continue;
+    const y = r + dr, x = c + dc;
+    if (y >= 0 && y < R && x >= 0 && x < C) out.push(y * C + x);
+  }
+  return out;
+}
+export function solvable(mines, adj, R, C, start) {
+  const N = R * C, open = new Uint8Array(N), flag = new Uint8Array(N), NB = [];
+  for (let i = 0; i < N; i++) NB.push(neighbours((i / C) | 0, i % C, R, C));
+  const reveal = i => {
+    const st = [i];
+    while (st.length) { const k = st.pop(); if (open[k] || flag[k]) continue; open[k] = 1; if (!adj[k]) for (const n of NB[k]) if (!open[n]) st.push(n); }
   };
-
-  const CELL_SIZES = { easy: 44, medium: 36, hard: 30 };
-
-  // ─── STATE ───────────────────────────────
-  let board = [];
-  let difficulty = 'easy';
-  let cfg = DIFF.easy;
-  let status = 'idle';   // idle | playing | won | lost
-  let time = 0;
-  let minesPlaced = false;
-  let flagMode = false;
-  let timerInterval = null;
-  let longPressTimer = null;
-  let touchStartX = 0, touchStartY = 0;
-  let soundEnabled = true;
-
-  // ─── DOM REFS ────────────────────────────
-  const $ = id => document.getElementById(id);
-  const screenHome = $('screen-home');
-  const screenGame = $('screen-game');
-  const boardEl     = $('board');
-  const flagCountEl = $('flag-count');
-  const timerEl     = $('timer');
-  const smileyBtn   = $('btn-smiley');
-  const titleEl     = $('game-title');
-  const modal       = $('modal');
-  const modalBox    = $('modal-box');
-  const confettiBox = $('confetti-box');
-
-  // ═══════════════════════════════════════════
-  //  SOUND ENGINE (Web Audio API — no files!)
-  // ═══════════════════════════════════════════
-  let audioCtx = null;
-
-  function getAudioCtx() {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    return audioCtx;
+  reveal(start);
+  let progress = true;
+  while (progress) {
+    progress = false;
+    const frontier = [];
+    for (let i = 0; i < N; i++) {
+      if (!open[i] || !adj[i]) continue;
+      const hid = NB[i].filter(n => !open[n] && !flag[n]), fl = NB[i].filter(n => flag[n]).length;
+      if (!hid.length) continue;
+      if (adj[i] - fl === hid.length) { hid.forEach(n => { flag[n] = 1; }); progress = true; }
+      else if (adj[i] === fl) { hid.forEach(reveal); progress = true; }
+      else frontier.push({ hid, need: adj[i] - fl });
+    }
+    if (progress) continue;
+    // subset rule: if A's hidden set ⊂ B's, the difference holds need(B)-need(A) mines
+    for (let a = 0; a < frontier.length && !progress; a++) for (let b = 0; b < frontier.length && !progress; b++) {
+      if (a === b) continue;
+      const A = frontier[a], B = frontier[b];
+      if (A.hid.length >= B.hid.length || !A.hid.every(x => B.hid.includes(x))) continue;
+      const diff = B.hid.filter(x => !A.hid.includes(x)), m = B.need - A.need;
+      if (m === 0) { diff.forEach(reveal); progress = true; }
+      else if (m === diff.length) { diff.forEach(n => { flag[n] = 1; }); progress = true; }
+    }
   }
+  for (let i = 0; i < N; i++) if (!mines[i] && !open[i]) return false;
+  return true;
+}
 
-  function playTone(freq, duration, type = 'sine', vol = 0.15) {
-    if (!soundEnabled) return;
-    try {
-      const ctx = getAudioCtx();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(freq, ctx.currentTime);
-      gain.gain.setValueAtTime(vol, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(ctx.currentTime);
-      osc.stop(ctx.currentTime + duration);
-    } catch(e) {}
+export function makeBoard(R, C, M, start, noGuess) {
+  const N = R * C, sr = (start / C) | 0, sc = start % C;
+  const t0 = Date.now();
+  let best = null;
+  for (let attempt = 0; attempt < 2000; attempt++) {
+    const mines = new Uint8Array(N);
+    const pool = [];
+    for (let i = 0; i < N; i++) { const r = (i / C) | 0, c = i % C; if (Math.abs(r - sr) > 1 || Math.abs(c - sc) > 1) pool.push(i); }
+    for (let k = 0; k < M; k++) { const j = k + Math.floor(Math.random() * (pool.length - k)); [pool[k], pool[j]] = [pool[j], pool[k]]; mines[pool[k]] = 1; }
+    const adj = new Uint8Array(N);
+    for (let i = 0; i < N; i++) if (!mines[i]) adj[i] = neighbours((i / C) | 0, i % C, R, C).filter(n => mines[n]).length;
+    best = { mines, adj };
+    if (!noGuess || solvable(mines, adj, R, C, start) || Date.now() - t0 > 1200) break;
   }
+  return best;
+}
 
-  const SFX = {
-    click() { playTone(600, 0.08, 'square', 0.08); },
-    reveal() { playTone(800, 0.1, 'sine', 0.1); },
-    revealBig() {
-      playTone(500, 0.15, 'sine', 0.08);
-      setTimeout(() => playTone(700, 0.12, 'sine', 0.07), 50);
-      setTimeout(() => playTone(900, 0.1, 'sine', 0.06), 100);
+boot({
+  id: 'minesweeper',
+  strings: {
+    en: {
+      'ms.easySub': '9 × 9 · 10 mines', 'ms.mediumSub': '16 × 16 · 40 mines', 'ms.hardSub': '30 × 16 · 99 mines',
+      'ms.noGuess': 'No guessing — every board can be solved with logic', 'ms.flagMode': 'Flag mode', 'ms.zoomIn': 'Zoom in', 'ms.zoomOut': 'Zoom out',
+      'ms.boom': 'Boom! You hit a mine.', 'ms.cleared': 'Field cleared!',
+      'ms.h1': 'Tap / click to reveal a cell. The first tap is always safe.', 'ms.h2': 'Long-press, right-click or use Flag mode to plant a flag.',
+      'ms.h3': 'Numbers tell how many mines touch that cell. Tap a number whose flags are complete to open its neighbours.',
+      'ms.h4': 'On big boards, pinch-free zoom buttons and scrolling let you move around.',
     },
-    flag() { playTone(1000, 0.12, 'triangle', 0.1); },
-    unflag() { playTone(500, 0.1, 'triangle', 0.08); },
-    explode() {
-      if (!soundEnabled) return;
-      try {
-        const ctx = getAudioCtx();
-        const bufferSize = ctx.sampleRate * 0.4;
-        const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-        const data = buffer.getChannelData(0);
-        for (let i = 0; i < bufferSize; i++) {
-          data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufferSize, 2);
-        }
-        const source = ctx.createBufferSource();
-        source.buffer = buffer;
-        const gain = ctx.createGain();
-        gain.gain.setValueAtTime(0.25, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
-        source.connect(gain);
-        gain.connect(ctx.destination);
-        source.start();
-      } catch(e) {}
+    id: {
+      'ms.easySub': '9 × 9 · 10 ranjau', 'ms.mediumSub': '16 × 16 · 40 ranjau', 'ms.hardSub': '30 × 16 · 99 ranjau',
+      'ms.noGuess': 'Tanpa tebakan — setiap papan bisa diselesaikan dengan logika', 'ms.flagMode': 'Mode bendera', 'ms.zoomIn': 'Perbesar', 'ms.zoomOut': 'Perkecil',
+      'ms.boom': 'Duar! Kamu menginjak ranjau.', 'ms.cleared': 'Ladang bersih!',
+      'ms.h1': 'Tap / klik untuk membuka sel. Tap pertama selalu aman.', 'ms.h2': 'Tekan lama, klik kanan, atau pakai Mode bendera untuk memasang bendera.',
+      'ms.h3': 'Angka menunjukkan jumlah ranjau di sekitar sel. Tap angka yang benderanya sudah lengkap untuk membuka sekitarnya.',
+      'ms.h4': 'Di papan besar, pakai tombol zoom dan geser layar untuk berpindah.',
     },
-    win() {
-      const notes = [523, 659, 784, 1047]; // C5, E5, G5, C6
-      notes.forEach((f, i) => {
-        setTimeout(() => playTone(f, 0.3, 'sine', 0.12), i * 120);
-      });
-    },
-  };
+  },
+  modes: [{ id: 'easy', label: 'mode.easy', sub: 'ms.easySub' }, { id: 'medium', label: 'mode.medium', sub: 'ms.mediumSub' }, { id: 'hard', label: 'mode.hard', sub: 'ms.hardSub' }],
+  options: [{ id: 'noGuess', type: 'toggle', label: 'ms.noGuess', def: true }],
+  hud: [{ id: 'mines', label: 'hud.mines' }, { id: 'time', label: 'hud.time' }],
+  howTo: ['ms.h1', 'ms.h2', 'ms.h3', 'ms.h4'],
+  stageClass: 'stage--scroll',
+  create(api) {
+    let [R, C, M] = DIFF[api.mode];
+    const sr0 = api.stage.getBoundingClientRect();
+    if (C > R && sr0.height > sr0.width) [R, C] = [C, R]; // portrait phones: stand the wide board upright
+    const N = R * C;
+    let mines = null, adj = null, started = false, over = false, flagMode = false, zoom = 1;
+    const open = new Uint8Array(N), flag = new Uint8Array(N);
+    const NB = Array.from({ length: N }, (_, i) => neighbours((i / C) | 0, i % C, R, C));
+    const board = api.el('div', 'ms-board');
+    board.style.setProperty('--cols', C);
+    const cells = [];
+    for (let i = 0; i < N; i++) { const b = api.el('button', 'ms-cell'); b.type = 'button'; b.dataset.i = i; board.appendChild(b); cells.push(b); }
+    api.stage.appendChild(board);
 
-  // ═══════════════════════════════════════════
-  //  STATS & BEST TIMES (localStorage)
-  // ═══════════════════════════════════════════
-  const STORAGE_KEY = 'minesweeper_marnevorget';
+    function fit() {
+      const s = api.stage.getBoundingClientRect();
+      const base = Math.floor(Math.min((s.width - 8) / C, (s.height - 8) / R));
+      const size = Math.max(api.mode === 'hard' ? 26 : 30, Math.min(48, base)) * zoom;
+      board.style.setProperty('--cs', size + 'px');
+    }
+    const ro = new ResizeObserver(fit); ro.observe(api.stage);
 
-  function getStats() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      return raw ? JSON.parse(raw) : defaultStats();
-    } catch(e) { return defaultStats(); }
-  }
+    function draw(i) {
+      const b = cells[i];
+      b.className = 'ms-cell';
+      b.textContent = '';
+      if (open[i]) {
+        b.classList.add('open');
+        if (mines[i]) { b.classList.add('mine'); b.innerHTML = '<span class="ms-mine"></span>'; }
+        else if (adj[i]) { b.textContent = adj[i]; b.classList.add('n' + adj[i]); }
+      } else if (flag[i]) { b.classList.add('flag'); b.innerHTML = api.icon('flag'); }
+    }
+    function hud() {
+      let f = 0; for (let i = 0; i < N; i++) f += flag[i];
+      api.hud('mines', M - f);
+    }
+    function reveal(i) {
+      const st = [i]; let n = 0;
+      while (st.length) {
+        const k = st.pop();
+        if (open[k] || flag[k]) continue;
+        open[k] = 1; n++; draw(k);
+        if (!mines[k] && !adj[k]) for (const x of NB[k]) if (!open[x]) st.push(x);
+      }
+      return n;
+    }
+    function lose(i) {
+      over = true;
+      for (let k = 0; k < N; k++) {
+        if (mines[k] && !flag[k]) { open[k] = 1; draw(k); }
+        if (flag[k] && !mines[k]) cells[k].classList.add('wrong');
+      }
+      cells[i].classList.add('hit');
+      api.sfx('explode'); api.haptic(120);
+      api.end({ won: false, message: 'ms.boom', delay: 900 });
+    }
+    function checkWin() {
+      for (let i = 0; i < N; i++) if (!mines[i] && !open[i]) return;
+      over = true;
+      for (let i = 0; i < N; i++) if (mines[i]) { flag[i] = 1; draw(i); }
+      hud(); api.sfx('win'); api.haptic(50);
+      api.end({ won: true, score: Math.max(1, Math.round(api.elapsed())), message: 'ms.cleared', delay: 700 });
+    }
+    function primary(i) {
+      if (over) return;
+      if (flagMode && !open[i]) return toggleFlag(i);
+      if (flag[i]) return;
+      if (!started) {
+        ({ mines, adj } = makeBoard(R, C, M, i, !!api.options.noGuess));
+        started = true;
+        api.every(250, () => api.hud('time', api.fmtTime(api.elapsed())));
+      }
+      if (open[i]) return chord(i);
+      if (mines[i]) return lose(i);
+      const n = reveal(i);
+      api.sfx(n > 6 ? 'match' : 'tap');
+      checkWin();
+    }
+    function chord(i) {
+      if (!adj[i]) return;
+      const fl = NB[i].filter(n => flag[n]).length;
+      if (fl !== adj[i]) { NB[i].forEach(n => { if (!open[n] && !flag[n]) { cells[n].classList.add('peek'); setTimeout(() => cells[n].classList.remove('peek'), 180); } }); return; }
+      let hit = -1;
+      for (const n of NB[i]) if (!open[n] && !flag[n]) { if (mines[n]) hit = n; else reveal(n); }
+      if (hit >= 0) return lose(hit);
+      api.sfx('tap'); checkWin();
+    }
+    function toggleFlag(i) {
+      if (over || open[i]) return;
+      flag[i] ^= 1; draw(i); hud();
+      api.sfx(flag[i] ? 'place' : 'move'); api.haptic(flag[i] ? 25 : 10);
+    }
 
-  function defaultStats() {
-    return {
-      bestTimes: { easy: null, medium: null, hard: null },
-      gamesPlayed: { easy: 0, medium: 0, hard: 0 },
-      gamesWon: { easy: 0, medium: 0, hard: 0 },
-      totalTime: { easy: 0, medium: 0, hard: 0 },
+    // pointer handling: tap = reveal, long-press / right-click = flag
+    let press = null;
+    board.addEventListener('contextmenu', e => e.preventDefault());
+    board.addEventListener('pointerdown', e => {
+      const t = e.target.closest('.ms-cell'); if (!t || !api.isPlaying()) return;
+      const i = +t.dataset.i;
+      if (e.button === 2) { toggleFlag(i); return; }
+      if (e.button !== 0) return;
+      press = { i, x: e.clientX, y: e.clientY, long: false, timer: setTimeout(() => { if (press && press.i === i) { press.long = true; toggleFlag(i); } }, 380) };
+      t.classList.add('press');
+    });
+    board.addEventListener('pointermove', e => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) { clearTimeout(press.timer); cells[press.i].classList.remove('press'); press = null; } });
+    const release = e => {
+      if (!press) return;
+      clearTimeout(press.timer); cells[press.i].classList.remove('press');
+      const p = press; press = null;
+      if (e.type === 'pointerup' && !p.long) primary(p.i);
     };
-  }
+    board.addEventListener('pointerup', release);
+    board.addEventListener('pointercancel', release);
 
-  function saveStats(stats) {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(stats)); } catch(e) {}
-  }
-
-  function recordGame(won) {
-    const stats = getStats();
-    stats.gamesPlayed[difficulty]++;
-    if (won) {
-      stats.gamesWon[difficulty]++;
-      stats.totalTime[difficulty] += time;
-      const best = stats.bestTimes[difficulty];
-      if (best === null || time < best) {
-        stats.bestTimes[difficulty] = time;
-      }
-    }
-    saveStats(stats);
-    return stats;
-  }
-
-  function getWinRate(diff) {
-    const stats = getStats();
-    const played = stats.gamesPlayed[diff];
-    if (played === 0) return 0;
-    return Math.round((stats.gamesWon[diff] / played) * 100);
-  }
-
-  // ─── RENDER STATS ON HOME ────────────────
-  function renderHomeStats() {
-    const stats = getStats();
-    document.querySelectorAll('.diff-card').forEach(card => {
-      const diff = card.dataset.diff;
-      let badge = card.querySelector('.diff-card__stats');
-      if (!badge) {
-        badge = document.createElement('div');
-        badge.className = 'diff-card__stats';
-        card.querySelector('.diff-card__info').appendChild(badge);
-      }
-      const best = stats.bestTimes[diff];
-      const played = stats.gamesPlayed[diff];
-      const winRate = getWinRate(diff);
-
-      if (played > 0) {
-        badge.innerHTML = `🏆 ${best !== null ? formatTime(best) : '--:--'} · ${winRate}% win · ${played} games`;
-      } else {
-        badge.innerHTML = '';
-      }
-    });
-  }
-
-  // ─── INIT ────────────────────────────────
-  function init() {
-    // Difficulty cards
-    document.querySelectorAll('.diff-card').forEach(btn => {
-      btn.addEventListener('click', () => {
-        difficulty = btn.dataset.diff;
-        cfg = DIFF[difficulty];
-        SFX.click();
-        showScreen('game');
-        startNewGame();
-      });
+    // keyboard: arrows move focus, Space/Enter reveal, F flag
+    board.addEventListener('keydown', e => {
+      const t = e.target.closest('.ms-cell'); if (!t) return;
+      const i = +t.dataset.i, r = (i / C) | 0, c = i % C;
+      const mv = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+      if (mv) { e.preventDefault(); const y = r + mv[0], x = c + mv[1]; if (y >= 0 && y < R && x >= 0 && x < C) cells[y * C + x].focus(); }
+      else if (e.key === 'f' || e.key === 'F') { e.preventDefault(); toggleFlag(i); }
+      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); primary(i); }
     });
 
-    // Game buttons
-    $('btn-back').addEventListener('click', () => { SFX.click(); showScreen('home'); });
-    $('btn-new').addEventListener('click', () => { SFX.click(); startNewGame(); });
-    smileyBtn.addEventListener('click', () => { SFX.click(); startNewGame(); });
-    $('btn-play-again').addEventListener('click', () => { SFX.click(); hideModal(); startNewGame(); });
-    $('btn-go-home').addEventListener('click', () => { SFX.click(); hideModal(); showScreen('home'); });
-
-    // Flag mode toggle (mobile)
-    $('btn-flag-mode').addEventListener('click', () => { SFX.click(); toggleFlagMode(); });
-
-    // Sound toggle
-    $('btn-sound').addEventListener('click', toggleSound);
-
-    // Load sound preference
-    const savedSound = localStorage.getItem('minesweeper_sound');
-    soundEnabled = savedSound !== 'off';
-    updateSoundUI();
-
-    // Generate background particles
-    generateParticles();
-
-    // Show stats on cards
-    renderHomeStats();
-  }
-
-  // ─── SOUND TOGGLE ────────────────────────
-  function toggleSound() {
-    soundEnabled = !soundEnabled;
-    localStorage.setItem('minesweeper_sound', soundEnabled ? 'on' : 'off');
-    updateSoundUI();
-    if (soundEnabled) SFX.click();
-  }
-
-  function updateSoundUI() {
-    const btn = $('btn-sound');
-    btn.textContent = soundEnabled ? '🔊' : '🔇';
-    btn.title = soundEnabled ? 'Sound On' : 'Sound Off';
-  }
-
-  // ─── SCREENS ─────────────────────────────
-  function showScreen(name) {
-    screenHome.classList.toggle('screen--active', name === 'home');
-    screenGame.classList.toggle('screen--active', name === 'game');
-    if (name === 'home') { clearTimer(); status = 'idle'; renderHomeStats(); }
-  }
-
-  // ─── NEW GAME ────────────────────────────
-  function startNewGame() {
-    clearTimer();
-    time = 0;
-    status = 'idle';
-    minesPlaced = false;
-    flagMode = false;
-    updateFlagModeUI();
-    board = createBoard(cfg.rows, cfg.cols);
-    titleEl.textContent = `💣 ${cfg.label}`;
-    smileyBtn.textContent = '🙂';
-    updateTimer();
-    updateFlagCount();
-    renderBoard();
-    updateBestTimeDisplay();
-  }
-
-  // ─── BOARD CREATION ──────────────────────
-  function createBoard(rows, cols) {
-    const b = [];
-    for (let r = 0; r < rows; r++) {
-      b[r] = [];
-      for (let c = 0; c < cols; c++) {
-        b[r][c] = { mine: false, revealed: false, flagged: false, adj: 0 };
-      }
-    }
-    return b;
-  }
-
-  function placeMines(firstR, firstC) {
-    let placed = 0;
-    while (placed < cfg.mines) {
-      const r = Math.floor(Math.random() * cfg.rows);
-      const c = Math.floor(Math.random() * cfg.cols);
-      if (board[r][c].mine) continue;
-      if (Math.abs(r - firstR) <= 1 && Math.abs(c - firstC) <= 1) continue;
-      board[r][c].mine = true;
-      placed++;
-    }
-    // Calculate adjacency numbers
-    for (let r = 0; r < cfg.rows; r++) {
-      for (let c = 0; c < cfg.cols; c++) {
-        if (board[r][c].mine) continue;
-        let n = 0;
-        forNeighbors(r, c, (nr, nc) => { if (board[nr][nc].mine) n++; });
-        board[r][c].adj = n;
-      }
-    }
-    minesPlaced = true;
-  }
-
-  function forNeighbors(r, c, fn) {
-    for (let dr = -1; dr <= 1; dr++) {
-      for (let dc = -1; dc <= 1; dc++) {
-        if (dr === 0 && dc === 0) continue;
-        const nr = r + dr, nc = c + dc;
-        if (nr >= 0 && nr < cfg.rows && nc >= 0 && nc < cfg.cols) fn(nr, nc);
-      }
-    }
-  }
-
-  // ─── RENDER BOARD ────────────────────────
-  function getCellSize() {
-    const staticSize = CELL_SIZES[difficulty];
-    const padding = 40; // board-wrap + board padding/border allowance
-    const fit = Math.floor((window.innerWidth - padding) / cfg.cols);
-    return Math.max(22, Math.min(staticSize, fit));
-  }
-
-  function renderBoard() {
-    const size = getCellSize();
-    boardEl.style.gridTemplateColumns = `repeat(${cfg.cols}, ${size}px)`;
-    boardEl.style.gridTemplateRows = `repeat(${cfg.rows}, ${size}px)`;
-    boardEl.innerHTML = '';
-
-    for (let r = 0; r < cfg.rows; r++) {
-      for (let c = 0; c < cfg.cols; c++) {
-        const el = document.createElement('div');
-        el.className = 'cell cell--hidden';
-        el.dataset.r = r;
-        el.dataset.c = c;
-
-        // Desktop
-        el.addEventListener('click', () => handleClick(r, c));
-        el.addEventListener('contextmenu', e => { e.preventDefault(); handleRightClick(r, c); });
-
-        // Mobile long-press
-        el.addEventListener('touchstart', e => {
-          e.preventDefault();
-          const touch = e.touches[0];
-          touchStartX = touch.clientX;
-          touchStartY = touch.clientY;
-          longPressTimer = setTimeout(() => {
-            handleRightClick(r, c);
-            longPressTimer = null;
-          }, 400);
-        }, { passive: false });
-        el.addEventListener('touchend', () => { if (longPressTimer) clearTimeout(longPressTimer); });
-        el.addEventListener('touchmove', e => {
-          if (!longPressTimer) return;
-          const touch = e.touches[0];
-          const dx = touch.clientX - touchStartX, dy = touch.clientY - touchStartY;
-          if (Math.sqrt(dx * dx + dy * dy) > 10) { clearTimeout(longPressTimer); longPressTimer = null; }
-        }, { passive: false });
-
-        boardEl.appendChild(el);
-      }
-    }
-  }
-
-  function getCellEl(r, c) {
-    return boardEl.children[r * cfg.cols + c];
-  }
-
-  function updateCellUI(r, c) {
-    const cell = board[r][c];
-    const el = getCellEl(r, c);
-    el.className = 'cell';
-
-    if (cell.revealed) {
-      if (cell.mine) {
-        el.classList.add('cell--mine');
-        el.textContent = '💣';
-      } else {
-        el.classList.add('cell--revealed');
-        if (cell.adj > 0) {
-          el.textContent = cell.adj;
-          el.classList.add(`n${cell.adj}`);
-        } else {
-          el.textContent = '';
-        }
-      }
-    } else if (cell.flagged) {
-      el.classList.add('cell--flagged');
-      el.textContent = '🚩';
-    } else {
-      el.classList.add('cell--hidden');
-      el.textContent = '';
-    }
-  }
-
-  // ─── INTERACTIONS ────────────────────────
-  function handleClick(r, c) {
-    if (status === 'won' || status === 'lost') return;
-    const cell = board[r][c];
-
-    // Flag mode on mobile
-    if (flagMode) { handleRightClick(r, c); return; }
-    if (cell.flagged) return;
-
-    // Chord click on revealed numbered cell
-    if (cell.revealed && cell.adj > 0) {
-      chordReveal(r, c);
-      return;
-    }
-
-    if (cell.revealed) return;
-
-    // First click → place mines
-    if (!minesPlaced) {
-      placeMines(r, c);
-      status = 'playing';
-      startTimer();
-      smileyBtn.textContent = '🙂';
-    }
-
-    // Reveal
-    if (cell.mine) {
-      gameOver(false);
-      return;
-    }
-
-    const before = countRevealed();
-    floodReveal(r, c);
-    const after = countRevealed();
-    const revealed = after - before;
-
-    // Sound based on how many cells revealed
-    if (revealed > 5) SFX.revealBig();
-    else SFX.reveal();
-
-    checkWin();
-  }
-
-  function handleRightClick(r, c) {
-    if (status === 'won' || status === 'lost') return;
-    const cell = board[r][c];
-    if (cell.revealed) return;
-
-    cell.flagged = !cell.flagged;
-    cell.flagged ? SFX.flag() : SFX.unflag();
-    updateCellUI(r, c);
-    updateFlagCount();
-  }
-
-  function countRevealed() {
-    let n = 0;
-    for (let r = 0; r < cfg.rows; r++)
-      for (let c = 0; c < cfg.cols; c++)
-        if (board[r][c].revealed) n++;
-    return n;
-  }
-
-  function floodReveal(r, c) {
-    const queue = [[r, c]];
-    const visited = new Set();
-    visited.add(`${r},${c}`);
-
-    while (queue.length) {
-      const [cr, cc] = queue.shift();
-      const cell = board[cr][cc];
-      if (cell.revealed || cell.flagged || cell.mine) continue;
-
-      cell.revealed = true;
-      updateCellUI(cr, cc);
-
-      if (cell.adj === 0) {
-        forNeighbors(cr, cc, (nr, nc) => {
-          const key = `${nr},${nc}`;
-          if (!visited.has(key)) { visited.add(key); queue.push([nr, nc]); }
-        });
-      }
-    }
-  }
-
-  function chordReveal(r, c) {
-    const cell = board[r][c];
-    let flagCount = 0;
-    forNeighbors(r, c, (nr, nc) => { if (board[nr][nc].flagged) flagCount++; });
-
-    if (flagCount !== cell.adj) return;
-
-    let hitMine = false;
-    forNeighbors(r, c, (nr, nc) => {
-      const n = board[nr][nc];
-      if (!n.revealed && !n.flagged) {
-        if (n.mine) { hitMine = true; return; }
-        floodReveal(nr, nc);
-      }
-    });
-
-    if (hitMine) { gameOver(false); return; }
-    SFX.reveal();
-    checkWin();
-  }
-
-  // ─── WIN / LOSE ──────────────────────────
-  function checkWin() {
-    for (let r = 0; r < cfg.rows; r++) {
-      for (let c = 0; c < cfg.cols; c++) {
-        if (!board[r][c].mine && !board[r][c].revealed) return;
-      }
-    }
-    gameOver(true);
-  }
-
-  function gameOver(won) {
-    status = won ? 'won' : 'lost';
-    clearTimer();
-    smileyBtn.textContent = won ? '😎' : '😵';
-
-    // Sound
-    if (won) SFX.win();
-    else SFX.explode();
-
-    // Record stats
-    const stats = recordGame(won);
-
-    // Reveal all mines
-    for (let r = 0; r < cfg.rows; r++) {
-      for (let c = 0; c < cfg.cols; c++) {
-        const cell = board[r][c];
-        if (cell.mine) {
-          cell.revealed = true;
-          updateCellUI(r, c);
-        } else if (cell.flagged && !cell.mine) {
-          const el = getCellEl(r, c);
-          el.classList.add('cell--wrong-flag');
-        }
-      }
-    }
-
-    // Show modal after small delay
-    setTimeout(() => showModal(won, stats), won ? 400 : 600);
-  }
-
-  // ─── MODAL ───────────────────────────────
-  function showModal(won, stats) {
-    modalBox.className = `modal ${won ? 'modal--win' : 'modal--lose'}`;
-    $('modal-emoji').textContent = won ? '🏆' : '💥';
-    $('modal-title').textContent = won ? 'You Win!' : 'Game Over!';
-    $('modal-time').textContent = formatTime(time);
-    $('modal-diff').textContent = cfg.label;
-
-    // Best time & stats info
-    const bestEl = $('modal-best');
-    const statsEl = $('modal-stats-extra');
-    const best = stats.bestTimes[difficulty];
-    const winRate = getWinRate(difficulty);
-    const played = stats.gamesPlayed[difficulty];
-
-    if (won && best === time) {
-      bestEl.innerHTML = '🎉 <strong>NEW BEST TIME!</strong>';
-      bestEl.className = 'modal__best modal__best--new';
-    } else if (best !== null) {
-      bestEl.innerHTML = `Best: ${formatTime(best)}`;
-      bestEl.className = 'modal__best';
-    } else {
-      bestEl.innerHTML = '';
-    }
-
-    statsEl.innerHTML = `${winRate}% win rate · ${played} games played`;
-
-    // Confetti for win
-    confettiBox.innerHTML = '';
-    if (won) {
-      const colors = ['#10b981','#3b82f6','#f59e0b','#ef4444','#8b5cf6','#ec4899'];
-      for (let i = 0; i < 40; i++) {
-        const p = document.createElement('div');
-        p.className = 'confetti-piece';
-        p.style.left = `${Math.random() * 100}%`;
-        p.style.setProperty('--del', `${Math.random() * 2}s`);
-        p.style.setProperty('--dur', `${2 + Math.random() * 2}s`);
-        p.style.background = colors[i % colors.length];
-        confettiBox.appendChild(p);
-      }
-    }
-
-    modal.hidden = false;
-  }
-
-  function hideModal() {
-    modal.hidden = true;
-    confettiBox.innerHTML = '';
-  }
-
-  // ─── TIMER ───────────────────────────────
-  function startTimer() {
-    clearTimer();
-    timerInterval = setInterval(() => { time++; updateTimer(); }, 1000);
-  }
-  function clearTimer() { clearInterval(timerInterval); timerInterval = null; }
-  function updateTimer() { timerEl.textContent = formatTime(time); }
-  function formatTime(s) {
-    const m = Math.floor(s / 60);
-    return `${String(m).padStart(2,'0')}:${String(s % 60).padStart(2,'0')}`;
-  }
-
-  // ─── BEST TIME DISPLAY ON GAME SCREEN ──
-  function updateBestTimeDisplay() {
-    const el = $('best-time');
-    if (!el) return;
-    const stats = getStats();
-    const best = stats.bestTimes[difficulty];
-    el.textContent = best !== null ? `🏆 Best: ${formatTime(best)}` : '';
-  }
-
-  // ─── FLAG COUNT ──────────────────────────
-  function updateFlagCount() {
-    let flags = 0;
-    for (let r = 0; r < cfg.rows; r++)
-      for (let c = 0; c < cfg.cols; c++)
-        if (board[r][c].flagged) flags++;
-    flagCountEl.textContent = cfg.mines - flags;
-  }
-
-  // ─── FLAG MODE (MOBILE) ──────────────────
-  function toggleFlagMode() {
-    flagMode = !flagMode;
-    updateFlagModeUI();
-  }
-  function updateFlagModeUI() {
-    const btn = $('btn-flag-mode');
-    btn.classList.toggle('active', flagMode);
-    $('flag-mode-icon').textContent = flagMode ? '🚩' : '👆';
-    $('flag-mode-label').textContent = flagMode ? 'Flag Mode' : 'Reveal Mode';
-  }
-
-  // ─── BG PARTICLES ───────────────────────
-  function generateParticles() {
-    const container = $('bg-particles');
-    for (let i = 0; i < 30; i++) {
-      const p = document.createElement('div');
-      p.className = 'particle';
-      p.style.width = p.style.height = `${4 + Math.random() * 8}px`;
-      p.style.left = `${Math.random() * 100}%`;
-      p.style.top = `${Math.random() * 100}%`;
-      p.style.setProperty('--dur', `${4 + Math.random() * 6}s`);
-      p.style.setProperty('--del', `${Math.random() * 5}s`);
-      container.appendChild(p);
-    }
-  }
-
-  // ─── BOOT ────────────────────────────────
-  init();
-})();
+    const fm = api.button('flag', 'ms.flagMode', () => { flagMode = !flagMode; fm.classList.toggle('on', flagMode); api.sfx('click'); }, 'ctrl-btn--wide');
+    fm.innerHTML += `<span class="ctrl-text">${api.t('ms.flagMode')}</span>`;
+    const zo = api.button('', 'ms.zoomOut', () => { zoom = Math.max(0.6, zoom - 0.2); fit(); }); zo.textContent = '−';
+    const zi = api.button('', 'ms.zoomIn', () => { zoom = Math.min(2, zoom + 0.2); fit(); }); zi.textContent = '+';
+    zo.classList.add('ms-zoom'); zi.classList.add('ms-zoom');
+    api.controls.append(zo, fm, zi);
+    api.hud('mines', M); api.hud('time', '00:00');
+    fit();
+    return { destroy: () => ro.disconnect() };
+  },
+});

@@ -1,0 +1,3 @@
+.te-controls { flex-direction: column; gap: 6px; }
+.te-row { gap: 8px; justify-content: center; }
+.te-row .ctrl-btn { height: 50px; min-width: 60px; }

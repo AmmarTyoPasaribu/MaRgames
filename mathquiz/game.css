@@ -1,0 +1,15 @@
+.mq-wrap { width: min(520px, 100%); display: grid; gap: 18px; }
+.mq-bar { height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+.mq-bar i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, var(--plasma-400), var(--nebula-500)); border-radius: inherit; }
+.mq-q { text-align: center; font-family: var(--font-display); font-weight: 700; font-size: clamp(2.4rem, 11vw, 4rem); padding: 24px 8px; border-radius: 20px; background: var(--surface); border: 1px solid var(--border); transition: background .2s, border-color .2s; }
+.mq-q.ok { border-color: var(--success); background: color-mix(in srgb, var(--success) 14%, var(--surface)); }
+.mq-q.bad { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, var(--surface)); animation: su-shake .3s; }
+@keyframes su-shake { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+.mq-answers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.mq-ans { position: relative; min-height: 72px; border-radius: 16px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font-family: var(--font-mono); font-size: 1.6rem; font-weight: 700; transition: transform .1s, background .2s; }
+.mq-ans small { position: absolute; top: 6px; left: 10px; font-size: .7rem; color: var(--text-2); font-family: var(--font); }
+.mq-ans:not(:disabled):hover { border-color: var(--game-color); }
+.mq-ans:not(:disabled):active { transform: scale(.97); }
+.mq-ans.right { background: color-mix(in srgb, var(--success) 30%, var(--surface)); border-color: var(--success); }
+.mq-ans.wrong { background: color-mix(in srgb, var(--danger) 30%, var(--surface)); border-color: var(--danger); }
+.mq-ans:disabled { cursor: default; }

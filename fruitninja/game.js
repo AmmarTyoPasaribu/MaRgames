@@ -1,206 +1,170 @@
-/* Fruit Ninja — Game Engine + SFX */
-(() => {
-  'use strict';
-  let audioCtx = null, soundEnabled = true;
-  function getAudioCtx() { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); return audioCtx; }
-  function playTone(f,d,t='sine',v=0.15){ if(!soundEnabled)return; try{const c=getAudioCtx(),o=c.createOscillator(),g=c.createGain();o.type=t;o.frequency.setValueAtTime(f,c.currentTime);g.gain.setValueAtTime(v,c.currentTime);g.gain.exponentialRampToValueAtTime(0.001,c.currentTime+d);o.connect(g);g.connect(c.destination);o.start(c.currentTime);o.stop(c.currentTime+d);}catch(e){} }
-  const SFX = {
-    click() { playTone(600, 0.08, 'square', 0.08); },
-    slice() { playTone(1200, 0.06, 'sawtooth', 0.06); setTimeout(()=>playTone(800,0.04,'sawtooth',0.04),30); },
-    bomb()  { if(!soundEnabled)return; try{const c=getAudioCtx(),b=c.createBuffer(1,c.sampleRate*0.4,c.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,3);const s=c.createBufferSource();s.buffer=b;const g=c.createGain();g.gain.setValueAtTime(0.3,c.currentTime);g.gain.exponentialRampToValueAtTime(0.001,c.currentTime+0.4);s.connect(g);g.connect(c.destination);s.start();}catch(e){} },
-    miss()  { playTone(150, 0.15, 'square', 0.06); },
-    over()  { [400,350,300,200].forEach((f,i)=>setTimeout(()=>playTone(f,0.25,'sine',0.1),i*120)); },
-  };
+/* Fruit Ninja — fixes: slicing uses the whole swipe segment (fast swipes no longer skip fruit), a still tap
+ * doesn't slice, game over can't fire several times, frame-rate independent physics.
+ * Adds combos, sliced halves, Classic / Arcade / Zen modes. */
+import { boot } from '../core/shell.js';
+import { segPointDist2 } from '../core/util.js';
 
-  const $ = id => document.getElementById(id);
-  const screenHome = $('screen-home'), screenGame = $('screen-game');
-  const canvas = $('canvas'), ctx = canvas.getContext('2d');
-  const overlay = $('overlay');
+const W = 360, H = 560, G = 520;
+const FRUITS = [['🍎', '#ef4444'], ['🍊', '#f97316'], ['🍋', '#facc15'], ['🍇', '#a855f7'], ['🍉', '#22c55e'], ['🍑', '#fb923c'], ['🍓', '#e11d48'], ['🥝', '#84cc16'], ['🍍', '#eab308'], ['🥥', '#a8a29e']];
 
-  const W = 360, H = 480;
-  canvas.width = W; canvas.height = H;
+boot({
+  id: 'fruitninja',
+  strings: {
+    en: {
+      'fn.classicSub': '3 lives · bombs cost a life', 'fn.arcadeSub': '60 s · bombs cost 10 points · golden fruit', 'fn.zenSub': '90 s · no bombs, just slicing',
+      'fn.combo': '{n} fruit combo! +{b}', 'fn.best': 'Best combo',
+      'fn.h1': 'Swipe across fruit to slice it. A tap without moving does nothing.', 'fn.h2': 'Slice 3 or more in one swipe for a combo bonus.',
+      'fn.h3': 'Avoid the bombs. In Classic, every missed fruit costs a life.',
+    },
+    id: {
+      'fn.classicSub': '3 nyawa · bom mengurangi nyawa', 'fn.arcadeSub': '60 dtk · bom −10 poin · buah emas', 'fn.zenSub': '90 dtk · tanpa bom, potong saja',
+      'fn.combo': 'Kombo {n} buah! +{b}', 'fn.best': 'Kombo terbaik',
+      'fn.h1': 'Swipe melewati buah untuk memotongnya. Tap tanpa bergerak tidak memotong.', 'fn.h2': 'Potong 3 buah atau lebih dalam satu swipe untuk bonus kombo.',
+      'fn.h3': 'Hindari bom. Di mode Klasik, setiap buah yang lolos mengurangi nyawa.',
+    },
+  },
+  modes: [
+    { id: 'classic', label: 'mode.classic', sub: 'fn.classicSub' }, { id: 'arcade', label: 'mode.arcade', sub: 'fn.arcadeSub' },
+    { id: 'zen', label: 'mode.zen', sub: 'fn.zenSub' },
+  ],
+  hud: [{ id: 'score', label: 'hud.score' }, { id: 'lives', label: 'hud.lives' }],
+  howTo: ['fn.h1', 'fn.h2', 'fn.h3'],
+  create(api) {
+    const mode = api.mode;
+    const timed = mode !== 'classic';
+    if (timed) api.hudLabel('lives', 'hud.time');
+    const view = api.canvas(W, H);
+    const ctx = view.ctx;
+    let items = [], halves = [], splats = [], pops = [], trail = [];
+    let score = 0, lives = 3, timeLeft = mode === 'zen' ? 90 : 60, spawnT = 0.6, t = 0, over = false, bestCombo = 0;
+    let swipe = null;
 
-  const FRUITS = [
-    { emoji:'🍎', color:'#ef4444' }, { emoji:'🍊', color:'#f97316' },
-    { emoji:'🍋', color:'#eab308' }, { emoji:'🍇', color:'#8b5cf6' },
-    { emoji:'🍉', color:'#22c55e' }, { emoji:'🍑', color:'#fb923c' },
-    { emoji:'🍓', color:'#e11d48' }, { emoji:'🥝', color:'#65a30d' },
-  ];
-
-  let fruits, slashTrail, score, best, lives, running, paused, animId, spawnTimer, frame;
-  best = parseInt(localStorage.getItem('fruitninja_best') || '0');
-  $('best').textContent = best;
-  const savedSound = localStorage.getItem('fruitninja_sound');
-  soundEnabled = savedSound !== 'off';
-  updateSoundUI();
-
-  function showScreen(name) {
-    screenHome.classList.toggle('screen--active', name === 'home');
-    screenGame.classList.toggle('screen--active', name === 'game');
-    if (name === 'home') { running = false; paused = false; cancelAnimationFrame(animId); }
-  }
-  function togglePause() {
-    if (!running) return;
-    paused = !paused;
-    $('btn-pause').textContent = paused ? '▶' : '⏸';
-    if (paused) { cancelAnimationFrame(animId); $('ov-emoji').textContent='⏸';$('ov-title').textContent='Paused';$('ov-msg').textContent='Press P/Esc to resume';overlay.classList.add('active'); }
-    else { overlay.classList.remove('active'); tick(); }
-  }
-  function toggleSound() { soundEnabled = !soundEnabled; localStorage.setItem('fruitninja_sound', soundEnabled?'on':'off'); updateSoundUI(); if(soundEnabled) SFX.click(); }
-  function updateSoundUI() { $('btn-sound').textContent = soundEnabled ? '🔊' : '🔇'; }
-
-  function init() {
-    fruits = []; slashTrail = []; score = 0; lives = 3; frame = 0; spawnTimer = 0;
-    $('score').textContent = 0; $('lives').textContent = '❤️❤️❤️';
-  }
-
-  function spawnFruit() {
-    const isBomb = Math.random() < 0.15;
-    const f = isBomb ? { emoji:'💣', color:'#333' } : FRUITS[Math.floor(Math.random()*FRUITS.length)];
-    fruits.push({
-      x: 30 + Math.random()*(W-60), y: H + 20,
-      vx: (Math.random()-0.5)*3, vy: -(10 + Math.random()*4),
-      r: 22, emoji: f.emoji, color: f.color,
-      isBomb, sliced: false, rotation: Math.random()*6.28,
-      rotSpeed: (Math.random()-0.5)*0.15
-    });
-  }
-
-  function draw() {
-    ctx.fillStyle = '#08080f'; ctx.fillRect(0,0,W,H);
-    // Slash trail
-    if (slashTrail.length > 1) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 3; ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(slashTrail[0].x, slashTrail[0].y);
-      slashTrail.forEach(p => ctx.lineTo(p.x, p.y));
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(239,68,68,0.3)'; ctx.lineWidth = 8;
-      ctx.beginPath(); ctx.moveTo(slashTrail[0].x, slashTrail[0].y);
-      slashTrail.forEach(p => ctx.lineTo(p.x, p.y));
-      ctx.stroke();
+    function spawn() {
+      const n = 1 + Math.floor(Math.random() * Math.min(4, 1 + t / 15));
+      for (let i = 0; i < n; i++) {
+        const bomb = mode !== 'zen' && Math.random() < Math.min(0.22, 0.1 + t / 400);
+        const gold = mode === 'arcade' && !bomb && Math.random() < 0.06;
+        const [e, c] = bomb ? ['💣', '#64748b'] : FRUITS[Math.floor(Math.random() * FRUITS.length)];
+        const x = 40 + Math.random() * (W - 80);
+        items.push({ x, y: H + 30, vx: (W / 2 - x) * (0.3 + Math.random() * 0.5) + (Math.random() - 0.5) * 60, vy: -(560 + Math.random() * 160), r: bomb ? 22 : 26, e: gold ? '🌟' : e, c: gold ? '#fbbf24' : c, bomb, gold, rot: 0, vr: (Math.random() - 0.5) * 5 });
+      }
     }
-    // Fruits
-    fruits.forEach(f => {
-      if (f.sliced) return;
-      ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(f.rotation);
-      ctx.font = `${f.r*2}px serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(f.emoji, 0, 0);
-      // Glow
-      ctx.shadowColor = f.color; ctx.shadowBlur = 12;
-      ctx.beginPath(); ctx.arc(0,0,f.r*0.6,0,Math.PI*2);
-      ctx.fillStyle = 'rgba(0,0,0,0)'; ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.restore();
-    });
-    // Slice particles
-    fruits.forEach(f => {
-      if (!f.sliced || !f.particles) return;
-      f.particles.forEach(p => {
-        ctx.globalAlpha = p.life;
-        ctx.fillStyle = f.color;
-        ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI*2); ctx.fill();
-      });
+    function hud() { api.hud('score', score); api.hud('lives', timed ? Math.ceil(timeLeft) : '❤'.repeat(Math.max(0, lives)) || '0'); }
+    function finish() {
+      if (over) return;
+      over = true; api.sfx('over');
+      api.end({ score, won: timed ? undefined : false, stats: [['fn.best', bestCombo]], delay: 900 });
+    }
+    function slice(it) {
+      it.dead = true;
+      if (it.bomb) {
+        api.sfx('explode'); api.haptic(90);
+        splats.push({ x: it.x, y: it.y, c: '#f8fafc', t: 0.6, flash: true });
+        if (mode === 'classic') { lives--; hud(); if (lives <= 0) finish(); }
+        else { score = Math.max(0, score - 10); pops.push({ x: it.x, y: it.y, txt: '−10', t: 1, c: '#f87171' }); hud(); }
+        return 0;
+      }
+      const ang = Math.atan2(swipe ? swipe.dy : 1, swipe ? swipe.dx : 0) + Math.PI / 2;
+      for (const s of [-1, 1]) halves.push({ x: it.x, y: it.y, vx: it.vx + Math.cos(ang) * 90 * s, vy: it.vy * 0.4 - 60, e: it.e, rot: it.rot, vr: s * 4, side: s, t: 1.6 });
+      splats.push({ x: it.x, y: it.y, c: it.c, t: 1.2 });
+      const pts = it.gold ? 10 : 1;
+      score += pts; api.sfx('slice'); api.haptic(6);
+      if (it.gold) pops.push({ x: it.x, y: it.y, txt: '+10', t: 1, c: '#fbbf24' });
+      return 1;
+    }
+
+    api.loop(dt => {
+      t += dt;
+      for (const h of halves) { h.x += h.vx * dt; h.y += h.vy * dt; h.vy += G * dt; h.rot += h.vr * dt; h.t -= dt; }
+      halves = halves.filter(h => h.t > 0 && h.y < H + 60);
+      splats.forEach(s => { s.t -= dt; }); splats = splats.filter(s => s.t > 0);
+      pops.forEach(p => { p.t -= dt; p.y -= 40 * dt; }); pops = pops.filter(p => p.t > 0);
+      trail = trail.filter(p => t - p.t < 0.14);
+      if (over) return;
+      if (timed) { timeLeft -= dt; if (Math.ceil(timeLeft) !== Math.ceil(timeLeft + dt)) { hud(); if (timeLeft <= 5) api.sfx('tick'); } if (timeLeft <= 0) { timeLeft = 0; hud(); return finish(); } }
+      spawnT -= dt;
+      if (spawnT <= 0) { spawn(); spawnT = Math.max(0.55, 1.4 - t / 60) * (0.7 + Math.random() * 0.6); }
+      for (const it of items) {
+        it.x += it.vx * dt; it.y += it.vy * dt; it.vy += G * dt; it.rot += it.vr * dt;
+        if (it.x < it.r || it.x > W - it.r) it.vx *= -1;
+        if (it.y > H + 40 && it.vy > 0) {
+          it.dead = true;
+          if (!it.bomb && mode === 'classic') { lives--; hud(); api.sfx('hurt'); if (lives <= 0) finish(); }
+        }
+      }
+      items = items.filter(i => !i.dead);
+    }, render, { always: true });
+
+    function render() {
+      const g = ctx.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, '#0b0e22'); g.addColorStop(1, '#1a1340');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      for (let i = 0; i < 40; i++) { ctx.fillStyle = `rgba(232,235,255,${0.12 + (i % 4) * 0.08})`; ctx.fillRect((i * 89) % W, (i * 61) % H, 1.5, 1.5); }
+      for (const s of splats) {
+        if (s.flash) { ctx.fillStyle = `rgba(255,255,255,${s.t * 0.6})`; ctx.fillRect(0, 0, W, H); continue; }
+        ctx.globalAlpha = s.t * 0.35; ctx.fillStyle = s.c;
+        ctx.beginPath(); ctx.arc(s.x, s.y, 30, 0, 7); ctx.fill(); ctx.globalAlpha = 1;
+      }
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      for (const it of items) {
+        ctx.save(); ctx.translate(it.x, it.y); ctx.rotate(it.rot);
+        if (it.bomb) { ctx.shadowColor = '#f87171'; ctx.shadowBlur = 18 + Math.sin(t * 12) * 6; }
+        if (it.gold) { ctx.shadowColor = '#fbbf24'; ctx.shadowBlur = 22; }
+        ctx.font = `${it.r * 2}px serif`; ctx.fillText(it.e, 0, 2);
+        ctx.restore();
+      }
+      for (const h of halves) {
+        ctx.save(); ctx.translate(h.x, h.y); ctx.rotate(h.rot);
+        ctx.beginPath(); ctx.rect(h.side < 0 ? -40 : 0, -40, 40, 80); ctx.clip();
+        ctx.globalAlpha = Math.min(1, h.t); ctx.font = '52px serif'; ctx.fillText(h.e, 0, 2);
+        ctx.restore();
+      }
       ctx.globalAlpha = 1;
-    });
-  }
-
-  function update() {
-    frame++;
-    // Spawn
-    spawnTimer++;
-    const spawnRate = Math.max(25, 60 - Math.floor(score/5)*3);
-    if (spawnTimer >= spawnRate) { spawnTimer = 0; spawnFruit(); if (Math.random()<0.4) spawnFruit(); }
-
-    // Physics
-    fruits.forEach(f => {
-      if (f.sliced) {
-        if (f.particles) f.particles.forEach(p => { p.x+=p.vx; p.y+=p.vy; p.vy+=0.15; p.life-=0.03; });
-        return;
-      }
-      f.x += f.vx; f.y += f.vy; f.vy += 0.25; f.rotation += f.rotSpeed;
-    });
-
-    // Miss check
-    fruits = fruits.filter(f => {
-      if (f.sliced) return f.particles && f.particles.some(p => p.life > 0);
-      if (f.y > H + 40) {
-        if (!f.isBomb) { lives--; $('lives').textContent = lives>0?'❤️'.repeat(lives):'💀'; SFX.miss(); if(lives<=0)gameOver(); }
-        return false;
-      }
-      return true;
-    });
-
-    // Slash trail fade
-    slashTrail = slashTrail.filter(p => Date.now() - p.t < 150);
-    draw();
-  }
-
-  function checkSlice(x, y) {
-    for (let i = 0; i < fruits.length; i++) {
-      const f = fruits[i];
-      if (f.sliced) continue;
-      const dx = x - f.x, dy = y - f.y;
-      if (dx*dx + dy*dy < f.r*f.r*1.5) {
-        f.sliced = true;
-        // Particles
-        f.particles = [];
-        for (let j = 0; j < 8; j++) {
-          f.particles.push({ x: f.x, y: f.y, vx:(Math.random()-0.5)*6, vy:(Math.random()-0.5)*6-2, size:Math.random()*4+2, life:1 });
-        }
-        if (f.isBomb) {
-          SFX.bomb(); lives--; $('lives').textContent = lives>0?'❤️'.repeat(lives):'💀'; if(lives<=0)gameOver();
-          return; // stop processing further fruits this swipe once a bomb is hit
-        } else {
-          SFX.slice(); score++; $('score').textContent = score;
+      if (trail.length > 1) {
+        for (let i = 1; i < trail.length; i++) {
+          const a = trail[i - 1], b = trail[i], k = i / trail.length;
+          ctx.strokeStyle = `rgba(165,243,252,${k})`; ctx.lineWidth = 2 + k * 6; ctx.lineCap = 'round';
+          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
         }
       }
+      for (const p of pops) { ctx.globalAlpha = Math.min(1, p.t * 2); ctx.fillStyle = p.c; ctx.font = '700 20px "Space Grotesk", sans-serif'; ctx.fillText(p.txt, p.x, p.y); }
+      ctx.globalAlpha = 1;
     }
-  }
 
-  let isSlashing = false;
-  function getCanvasPos(e) {
-    const rect = canvas.getBoundingClientRect();
-    const sx = W / rect.width, sy = H / rect.height;
-    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-    return { x: (clientX - rect.left)*sx, y: (clientY - rect.top)*sy };
-  }
-
-  canvas.addEventListener('mousedown', e => { if(!running||paused)return; isSlashing=true; const p=getCanvasPos(e); slashTrail=[{...p,t:Date.now()}]; checkSlice(p.x,p.y); });
-  canvas.addEventListener('mousemove', e => { if(!isSlashing||!running||paused)return; const p=getCanvasPos(e); slashTrail.push({...p,t:Date.now()}); checkSlice(p.x,p.y); });
-  window.addEventListener('mouseup', () => { isSlashing=false; });
-  canvas.addEventListener('touchstart', e => { e.preventDefault(); if(!running||paused)return; isSlashing=true; const p=getCanvasPos(e); slashTrail=[{...p,t:Date.now()}]; checkSlice(p.x,p.y); }, {passive:false});
-  canvas.addEventListener('touchmove', e => { e.preventDefault(); if(!isSlashing||!running||paused)return; const p=getCanvasPos(e); slashTrail.push({...p,t:Date.now()}); checkSlice(p.x,p.y); }, {passive:false});
-  canvas.addEventListener('touchend', () => { isSlashing=false; });
-
-  function tick() { if(!running||paused)return; update(); animId=requestAnimationFrame(tick); }
-
-  function gameOver() {
-    running=false; cancelAnimationFrame(animId);
-    if(score>best){best=score;$('best').textContent=best;localStorage.setItem('fruitninja_best',String(best));}
-    SFX.over();
-    $('ov-emoji').textContent='💀'; $('ov-title').textContent='Game Over';
-    $('ov-msg').textContent=`Score: ${score} | Best: ${best}`;
-    overlay.classList.add('active');
-  }
-
-  function startGame(){ overlay.classList.remove('active'); init(); draw(); running=true; paused=false; $('btn-pause').textContent='⏸'; tick(); }
-
-  function showGameScreen() {
-    SFX.click(); showScreen('game');
-    init(); draw();
-    $('ov-emoji').textContent='🍉'; $('ov-title').textContent='Ready?'; $('ov-msg').textContent='Swipe to slice fruits!';
-    overlay.classList.add('active'); running=false;
-  }
-
-  document.addEventListener('keydown', e => {
-    if(e.key==='Escape'||e.key==='p'||e.key==='P'){if(running)togglePause();return;}
-  });
-
-  $('btn-home-play').addEventListener('click', showGameScreen);
-  $('btn-start').addEventListener('click', startGame);
-  $('btn-back').addEventListener('click', ()=>{SFX.click();showScreen('home');});
-  $('btn-new').addEventListener('click', showGameScreen);
-  $('btn-sound').addEventListener('click', toggleSound);
-  $('btn-pause').addEventListener('click', ()=>{SFX.click();togglePause();});
-})();
+    const cv = view.canvas;
+    cv.addEventListener('pointerdown', e => {
+      if (!api.isPlaying()) return;
+      cv.setPointerCapture(e.pointerId);
+      const p = view.toLocal(e);
+      swipe = { x: p.x, y: p.y, dx: 0, dy: 0, hits: 0 };
+      trail = [{ x: p.x, y: p.y, t }];
+    });
+    cv.addEventListener('pointermove', e => {
+      if (!swipe || !api.isPlaying()) return;
+      const p = view.toLocal(e);
+      const dx = p.x - swipe.x, dy = p.y - swipe.y;
+      if (dx * dx + dy * dy < 16) return;
+      swipe.dx = dx; swipe.dy = dy;
+      for (const it of items) {
+        if (it.dead) continue;
+        if (segPointDist2(swipe.x, swipe.y, p.x, p.y, it.x, it.y) < (it.r + 4) ** 2) swipe.hits += slice(it);
+      }
+      items = items.filter(i => !i.dead);
+      swipe.x = p.x; swipe.y = p.y;
+      trail.push({ x: p.x, y: p.y, t });
+      hud();
+    });
+    const endSwipe = () => {
+      if (swipe && swipe.hits >= 3 && !over) {
+        const b = swipe.hits * 2; score += b; bestCombo = Math.max(bestCombo, swipe.hits);
+        pops.push({ x: swipe.x, y: swipe.y - 20, txt: api.t('fn.combo', { n: swipe.hits, b }), t: 1.2, c: '#a5f3fc' });
+        api.sfx('match'); hud();
+      } else if (swipe) bestCombo = Math.max(bestCombo, swipe.hits);
+      swipe = null;
+    };
+    cv.addEventListener('pointerup', endSwipe);
+    cv.addEventListener('pointercancel', endSwipe);
+    hud();
+    return {};
+  },
+});

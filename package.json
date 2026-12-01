@@ -1,0 +1,16 @@
+{
+  "name": "margames",
+  "version": "2.0.0",
+  "private": true,
+  "description": "MaRgames — 40 space-themed browser games (static site, no dependencies).",
+  "type": "module",
+  "scripts": {
+    "generate": "node tools/build.mjs",
+    "icons": "node tools/make-icons.mjs",
+    "serve": "node tools/serve.mjs 5173",
+    "test": "node --test \"tests/*.test.mjs\"",
+    "smoke": "node tools/smoke.mjs all",
+    "new-game": "node tools/new-game.mjs"
+  },
+  "engines": { "node": ">=20" }
+}

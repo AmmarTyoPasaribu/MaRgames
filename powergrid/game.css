@@ -1,0 +1,16 @@
+.pg-board { max-width: 560px; display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 3px; padding: 8px; border-radius: 18px; background: #0a0d24; border: 1px solid var(--border-strong); }
+.pg-tile { aspect-ratio: 1; border: 0; padding: 0; border-radius: 8px; background: #12163a; display: block; min-width: 0; }
+.pg-tile svg { width: 100%; height: 100%; display: block; transform: rotate(var(--a)); transition: transform .15s ease; }
+.pg-wire { stroke: #334072; stroke-width: 14; stroke-linecap: round; fill: none; transition: stroke .2s; }
+.pg-node { fill: #334072; }
+.pg-mod { fill: #273061; stroke: #3d4a86; stroke-width: 4; }
+.pg-win { fill: #1a1f45; }
+.pg-tile.on .pg-wire { stroke: #facc15; filter: drop-shadow(0 0 4px #facc15); }
+.pg-tile.on .pg-node { fill: #facc15; }
+.pg-tile.on .pg-mod { stroke: #facc15; }
+.pg-tile.on .pg-win { fill: #fde68a; }
+.pg-core { fill: #f59e0b; filter: drop-shadow(0 0 8px #f59e0b); }
+.pg-bolt { fill: #fff; }
+.pg-tile.src svg { transition: none; }
+.pg-board.won .pg-tile.on { animation: pg-glow 1s ease; }
+@keyframes pg-glow { 50% { background: #2a2350; } }

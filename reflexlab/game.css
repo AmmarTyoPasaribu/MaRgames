@@ -1,0 +1,8 @@
+.rl-pad { width: min(var(--sw, 94vw), 640px); height: min(var(--sh, 60vh), 460px); border: 0; border-radius: 24px; display: grid; place-content: center; gap: 8px; color: #fff; font-family: var(--font-display); background: var(--surface-2); transition: background .1s; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.rl-pad b { font-size: clamp(2rem, 9vw, 3.6rem); }
+.rl-pad small { font-family: var(--font); font-size: 1rem; opacity: .85; }
+.rl-pad.wait { background: linear-gradient(160deg, #b91c1c, #7f1d1d); }
+.rl-pad.go { background: linear-gradient(160deg, #16a34a, #15803d); }
+.rl-pad.early { background: linear-gradient(160deg, #b45309, #78350f); }
+.rl-pad.shown, .rl-pad.idle, .rl-pad.done { background: linear-gradient(160deg, #4338ca, #312e81); }
+:root.colorblind .rl-pad.go { background: linear-gradient(160deg, #2563eb, #1e40af); }

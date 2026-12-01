@@ -1,172 +1,169 @@
-/* Pong — Game Engine + SFX */
-(() => {
-  'use strict';
-  let audioCtx = null, soundEnabled = true;
-  function getAudioCtx() { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); return audioCtx; }
-  function playTone(f,d,t='sine',v=0.15){ if(!soundEnabled)return; try{const c=getAudioCtx(),o=c.createOscillator(),g=c.createGain();o.type=t;o.frequency.setValueAtTime(f,c.currentTime);g.gain.setValueAtTime(v,c.currentTime);g.gain.exponentialRampToValueAtTime(0.001,c.currentTime+d);o.connect(g);g.connect(c.destination);o.start(c.currentTime);o.stop(c.currentTime+d);}catch(e){} }
-  const SFX = {
-    click()  { playTone(600, 0.08, 'square', 0.08); },
-    hit()    { playTone(500, 0.06, 'triangle', 0.1); },
-    wall()   { playTone(350, 0.05, 'triangle', 0.06); },
-    score()  { playTone(880, 0.1, 'sine', 0.12); },
-    lose()   { playTone(200, 0.2, 'square', 0.1); },
-    win()    { [523,659,784,1047].forEach((f,i)=>setTimeout(()=>playTone(f,0.3,'sine',0.12),i*120)); },
-    over()   { [400,350,300,200].forEach((f,i)=>setTimeout(()=>playTone(f,0.25,'sine',0.1),i*120)); },
-  };
+/* Pong — fixes: ball speed is capped and sub-stepped so it can't tunnel through paddles; frame-rate
+ * independent; results are saved. Adds AI levels, local 2-player (split screen) and a vertical field on
+ * portrait phones. */
+import { boot } from '../core/shell.js';
+import { rr } from '../core/canvas.js';
+import { clamp } from '../core/util.js';
 
-  const $ = id => document.getElementById(id);
-  const screenHome = $('screen-home'), screenGame = $('screen-game');
-  const canvas = $('canvas'), ctx = canvas.getContext('2d');
-  const overlay = $('overlay');
+const LONG = 600, SHORT = 360, PL = 72, PT = 12, WIN = 7;
 
-  const W = 420, H = 300;
-  canvas.width = W; canvas.height = H;
-  const WIN_SCORE = 7;
+boot({
+  id: 'pong',
+  strings: {
+    en: {
+      'po.easySub': 'Relaxed rallies', 'po.mediumSub': 'A fair fight', 'po.hardSub': 'Lightning reflexes', 'po.pvpSub': 'Split screen, one device',
+      'po.first': 'First to {n} points wins', 'po.p1': 'Player 1 wins!', 'po.p2': 'Player 2 wins!',
+      'po.h1': 'Move your paddle with the mouse, your finger, or the arrow keys.', 'po.h2': 'Hit the ball with the paddle edge to angle it. The ball speeds up every hit.',
+      'po.h3': '2 players: each player uses their half of the screen (keyboard: W/S or A/D for player 2).',
+    },
+    id: {
+      'po.easySub': 'Reli santai', 'po.mediumSub': 'Pertarungan seimbang', 'po.hardSub': 'Refleks kilat', 'po.pvpSub': 'Layar dibagi, satu perangkat',
+      'po.first': 'Pertama mencapai {n} poin menang', 'po.p1': 'Pemain 1 menang!', 'po.p2': 'Pemain 2 menang!',
+      'po.h1': 'Gerakkan raket dengan mouse, jari, atau tombol panah.', 'po.h2': 'Pukul bola dengan ujung raket untuk membelokkan. Bola makin cepat tiap pukulan.',
+      'po.h3': '2 pemain: setiap pemain memakai separuh layarnya (keyboard: W/S atau A/D untuk pemain 2).',
+    },
+  },
+  modes: [
+    { id: 'easy', label: 'mode.easy', sub: 'po.easySub' }, { id: 'medium', label: 'mode.medium', sub: 'po.mediumSub' },
+    { id: 'hard', label: 'mode.hard', sub: 'po.hardSub' }, { id: 'pvp', label: 'mode.pvp', sub: 'po.pvpSub' },
+  ],
+  hud: [{ id: 'me', label: 'hud.you' }, { id: 'op', label: 'hud.ai' }],
+  howTo: ['po.h1', 'po.h2', 'po.h3'],
+  create(api) {
+    const pvp = api.mode === 'pvp';
+    if (pvp) { api.hudLabel('me', 'hud.p1'); api.hudLabel('op', 'hud.p2'); }
+    const sr = api.stage.getBoundingClientRect();
+    const vertical = sr.height > sr.width;
+    const W = vertical ? SHORT : LONG, H = vertical ? LONG : SHORT;
+    const U = SHORT, V = LONG; // u = along paddles, v = between paddles
+    const view = api.canvas(W, H);
+    const ctx = view.ctx;
+    const ai = { easy: { sp: 250, err: 60, react: 0.22 }, medium: { sp: 380, err: 30, react: 0.12 }, hard: { sp: 560, err: 10, react: 0.05 } }[api.mode];
+    const me = { u: U / 2, target: U / 2, score: 0 }, op = { u: U / 2, target: U / 2, score: 0 };
+    let ball = null, wait = 0.9, over = false, aiTimer = 0, aiAim = U / 2, flash = 0;
+    const keys = {};
+    // map (u, v) → screen. Player 1 at v = V - 30 (bottom / left).
+    const toXY = (u, v) => vertical ? [u, v] : [V - v, u];
+    const fromXY = (x, y) => vertical ? { u: x, v: y } : { u: y, v: V - x };
+    api.status(api.t('po.first', { n: WIN }));
+    api.after(1500, () => api.status(''));
 
-  let player, ai, ball, pScore, aiScore, running, paused = false, animId;
-  const savedSound = localStorage.getItem('pong_sound');
-  soundEnabled = savedSound !== 'off';
-  updateSoundUI();
-
-  function showScreen(name) {
-    screenHome.classList.toggle('screen--active', name === 'home');
-    screenGame.classList.toggle('screen--active', name === 'game');
-    if (name === 'home') { running = false; paused = false; cancelAnimationFrame(animId); }
-  }
-  function togglePause() {
-    if (!running) return;
-    paused = !paused;
-    $('btn-pause').textContent = paused ? '▶' : '⏸';
-    if (paused) { cancelAnimationFrame(animId); $('ov-emoji').textContent='⏸';$('ov-title').textContent='Paused';$('ov-msg').textContent='Press P to resume';overlay.classList.add('active'); }
-    else { overlay.classList.remove('active'); tick(); }
-  }
-  function toggleSound() { soundEnabled = !soundEnabled; localStorage.setItem('pong_sound', soundEnabled?'on':'off'); updateSoundUI(); if(soundEnabled)SFX.click(); }
-  function updateSoundUI() { $('btn-sound').textContent = soundEnabled ? '🔊' : '🔇'; }
-
-  function init() {
-    const pw = 10, ph = 60;
-    player = { x: 15, y: H/2 - ph/2, w: pw, h: ph };
-    ai = { x: W - 25, y: H/2 - ph/2, w: pw, h: ph };
-    resetBall();
-    pScore = 0; aiScore = 0;
-    $('p-score').textContent = 0; $('ai-score').textContent = 0;
-  }
-
-  function resetBall() {
-    ball = { x: W/2, y: H/2, r: 6, dx: (Math.random()>0.5?1:-1)*4, dy: (Math.random()-0.5)*4 };
-  }
-
-  function draw() {
-    ctx.fillStyle = '#0a0a14'; ctx.fillRect(0,0,W,H);
-    // Center line
-    ctx.setLineDash([6,6]); ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(W/2,0); ctx.lineTo(W/2,H); ctx.stroke(); ctx.setLineDash([]);
-    // Paddles
-    ctx.fillStyle = '#14b8a6'; ctx.shadowColor = '#14b8a6'; ctx.shadowBlur = 10;
-    ctx.beginPath(); ctx.roundRect(player.x, player.y, player.w, player.h, 4); ctx.fill();
-    ctx.fillStyle = '#f43f5e'; ctx.shadowColor = '#f43f5e';
-    ctx.beginPath(); ctx.roundRect(ai.x, ai.y, ai.w, ai.h, 4); ctx.fill();
-    ctx.shadowBlur = 0;
-    // Ball
-    ctx.fillStyle = '#fff'; ctx.shadowColor = '#fff'; ctx.shadowBlur = 12;
-    ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI*2); ctx.fill();
-    ctx.shadowBlur = 0;
-    // Score on canvas
-    ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.font = 'bold 48px Inter, sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText(pScore, W/4, 60); ctx.fillText(aiScore, 3*W/4, 60);
-  }
-
-  function update() {
-    // AI movement
-    const aiTarget = ball.y - ai.h/2;
-    const aiSpeed = 3.2;
-    if (ai.y < aiTarget) ai.y += Math.min(aiSpeed, aiTarget - ai.y);
-    if (ai.y > aiTarget) ai.y -= Math.min(aiSpeed, ai.y - aiTarget);
-    ai.y = Math.max(0, Math.min(H - ai.h, ai.y));
-
-    // Ball movement
-    ball.x += ball.dx; ball.y += ball.dy;
-
-    // Wall bounce
-    if (ball.y - ball.r < 0 || ball.y + ball.r > H) { ball.dy *= -1; SFX.wall(); }
-
-    // Paddle collisions
-    if (ball.dx < 0 && ball.x - ball.r <= player.x + player.w && ball.y >= player.y && ball.y <= player.y + player.h) {
-      ball.dx = Math.abs(ball.dx) * 1.05;
-      ball.dy += (ball.y - (player.y + player.h/2)) * 0.15;
-      SFX.hit();
+    function serve(dir) {
+      const a = (Math.random() * 50 - 25) * Math.PI / 180;
+      ball = { u: U / 2, v: V / 2, r: 8, sp: 320, du: Math.sin(a), dv: Math.cos(a) * dir };
     }
-    if (ball.dx > 0 && ball.x + ball.r >= ai.x && ball.y >= ai.y && ball.y <= ai.y + ai.h) {
-      ball.dx = -Math.abs(ball.dx) * 1.05;
-      ball.dy += (ball.y - (ai.y + ai.h/2)) * 0.15;
-      SFX.hit();
+    function point(winner) {
+      winner.score++; flash = 0.4;
+      api.hud('me', me.score); api.hud('op', op.score);
+      api.sfx(winner === me ? 'score' : 'hurt');
+      ball = null; wait = 0.9;
+      if (me.score >= WIN || op.score >= WIN) {
+        over = true;
+        const p1 = me.score >= WIN;
+        api.sfx(p1 || pvp ? 'win' : 'lose');
+        api.end({ won: pvp ? undefined : p1, title: pvp ? api.t(p1 ? 'po.p1' : 'po.p2') : null, stats: [['result.score', `${me.score} – ${op.score}`]] });
+      }
+    }
+    function predict() {
+      // where will the ball cross the opponent line (v = 30)?
+      if (!ball || ball.dv > 0) return U / 2;
+      let u = ball.u, v = ball.v, du = ball.du, dv = ball.dv;
+      const t = (v - 30) / -dv;
+      u += du * t;
+      const span = U - 2 * ball.r;
+      u = ((u - ball.r) % (2 * span) + 2 * span) % (2 * span);
+      return (u > span ? 2 * span - u : u) + ball.r;
     }
 
-    // Scoring
-    if (ball.x < 0) { aiScore++; $('ai-score').textContent = aiScore; SFX.lose(); resetBall(); checkWin(); }
-    if (ball.x > W) { pScore++; $('p-score').textContent = pScore; SFX.score(); resetBall(); checkWin(); }
-  }
+    api.loop(dt => {
+      flash = Math.max(0, flash - dt);
+      if (over) return;
+      // player 1 paddle
+      if (keys.p1) me.target = me.u + keys.p1 * 520 * dt;
+      me.u += clamp(me.target - me.u, -900 * dt, 900 * dt);
+      me.u = clamp(me.u, PL / 2, U - PL / 2);
+      // opponent
+      if (pvp) {
+        if (keys.p2) op.target = op.u + keys.p2 * 520 * dt;
+        op.u += clamp(op.target - op.u, -900 * dt, 900 * dt);
+      } else {
+        aiTimer -= dt;
+        if (aiTimer <= 0) { aiTimer = ai.react; aiAim = (ball && ball.dv < 0 ? predict() : U / 2) + (Math.random() - 0.5) * ai.err * 2; }
+        op.u += clamp(aiAim - op.u, -ai.sp * dt, ai.sp * dt);
+      }
+      op.u = clamp(op.u, PL / 2, U - PL / 2);
+      if (!ball) { wait -= dt; if (wait <= 0) serve(Math.random() < 0.5 ? 1 : -1); return; }
+      const steps = Math.ceil(ball.sp * dt / 4), sdt = dt / steps;
+      for (let s = 0; s < steps && ball; s++) {
+        ball.u += ball.du * ball.sp * sdt; ball.v += ball.dv * ball.sp * sdt;
+        if (ball.u < ball.r) { ball.u = ball.r; ball.du = Math.abs(ball.du); api.sfx('bounce'); }
+        if (ball.u > U - ball.r) { ball.u = U - ball.r; ball.du = -Math.abs(ball.du); api.sfx('bounce'); }
+        for (const [p, pv, dir] of [[me, V - 30, -1], [op, 30, 1]]) {
+          const facing = dir === -1 ? ball.dv > 0 : ball.dv < 0;
+          if (!facing) continue;
+          const edge = dir === -1 ? pv - PT / 2 : pv + PT / 2;
+          const reach = dir === -1 ? ball.v + ball.r >= edge && ball.v < pv + PT : ball.v - ball.r <= edge && ball.v > pv - PT;
+          if (reach && Math.abs(ball.u - p.u) <= PL / 2 + ball.r) {
+            const off = clamp((ball.u - p.u) / (PL / 2), -1, 1);
+            const ang = off * 55 * Math.PI / 180;
+            ball.du = Math.sin(ang); ball.dv = Math.cos(ang) * dir;
+            ball.sp = Math.min(ball.sp * 1.06, 780);
+            ball.v = edge + dir * ball.r;
+            api.sfx('hit'); api.haptic(8);
+          }
+        }
+        if (ball.v > V + 20) point(op); else if (ball && ball.v < -20) point(me);
+      }
+    }, render, { always: true });
 
-  function checkWin() {
-    if (pScore >= WIN_SCORE) { running = false; SFX.win(); $('ov-emoji').textContent='🎉'; $('ov-title').textContent='You Win!'; $('ov-msg').textContent=`${pScore} - ${aiScore}`; overlay.classList.add('active'); }
-    else if (aiScore >= WIN_SCORE) { running = false; SFX.over(); $('ov-emoji').textContent='💀'; $('ov-title').textContent='AI Wins'; $('ov-msg').textContent=`${pScore} - ${aiScore}`; overlay.classList.add('active'); }
-  }
-
-  function tick() { if (!running || paused) return; update(); draw(); animId = requestAnimationFrame(tick); }
-
-  function startGame() { overlay.classList.remove('active'); init(); draw(); running = true; paused = false; $('btn-pause').textContent='⏸'; tick(); }
-
-  function showGameScreen() {
-    SFX.click(); showScreen('game');
-    init(); draw();
-    $('ov-emoji').textContent='🏓'; $('ov-title').textContent='Ready?'; $('ov-msg').textContent='First to 7 wins!';
-    overlay.classList.add('active'); running = false;
-  }
-
-  // Controls
-  let keys = {};
-  document.addEventListener('keydown', e => {
-    if (e.key==='Escape'||e.key==='p'||e.key==='P') { if(running) togglePause(); return; }
-    keys[e.key] = true;
-  });
-  document.addEventListener('keyup', e => { keys[e.key] = false; });
-
-  (function moveLoop() {
-    if (running && !paused) {
-      if (keys['ArrowUp'] && player.y > 0) player.y -= 6;
-      if (keys['ArrowDown'] && player.y + player.h < H) player.y += 6;
+    function render() {
+      ctx.fillStyle = '#070918'; ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = 'rgba(160,170,255,.18)'; ctx.setLineDash([10, 12]); ctx.lineWidth = 2;
+      ctx.beginPath();
+      if (vertical) { ctx.moveTo(0, H / 2); ctx.lineTo(W, H / 2); } else { ctx.moveTo(W / 2, 0); ctx.lineTo(W / 2, H); }
+      ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(232,235,255,.07)'; ctx.font = '700 90px "Space Grotesk", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const [ax, ay] = toXY(U / 2, V * 0.75), [bx, by] = toXY(U / 2, V * 0.25);
+      ctx.fillText(me.score, ax, ay); ctx.fillText(op.score, bx, by);
+      const paddle = (p, v, col) => {
+        const [x, y] = toXY(p.u, v);
+        ctx.fillStyle = col; ctx.shadowColor = col; ctx.shadowBlur = 16;
+        if (vertical) rr(ctx, x - PL / 2, y - PT / 2, PL, PT, 6); else rr(ctx, x - PT / 2, y - PL / 2, PT, PL, 6);
+        ctx.fill(); ctx.shadowBlur = 0;
+      };
+      paddle(me, V - 30, '#22d3ee'); paddle(op, 30, '#f472b6');
+      if (ball) {
+        const [x, y] = toXY(ball.u, ball.v);
+        ctx.fillStyle = '#fff'; ctx.shadowColor = '#fff'; ctx.shadowBlur = 16;
+        ctx.beginPath(); ctx.arc(x, y, ball.r, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
+      }
+      if (flash) { ctx.fillStyle = `rgba(124,92,255,${flash * 0.5})`; ctx.fillRect(0, 0, W, H); }
     }
-    requestAnimationFrame(moveLoop);
-  })();
 
-  canvas.addEventListener('mousemove', e => {
-    if (!running || paused) return;
-    const rect = canvas.getBoundingClientRect();
-    const scaleY = H / rect.height;
-    player.y = (e.clientY - rect.top) * scaleY - player.h/2;
-    player.y = Math.max(0, Math.min(H - player.h, player.y));
-  });
-
-  canvas.addEventListener('touchstart', e => {
-    if (!running || paused) return; e.preventDefault();
-    const rect = canvas.getBoundingClientRect();
-    const scaleY = H / rect.height;
-    player.y = (e.touches[0].clientY - rect.top) * scaleY - player.h/2;
-    player.y = Math.max(0, Math.min(H - player.h, player.y));
-  }, {passive:false});
-
-  canvas.addEventListener('touchmove', e => {
-    if (!running || paused) return; e.preventDefault();
-    const rect = canvas.getBoundingClientRect();
-    const scaleY = H / rect.height;
-    player.y = (e.touches[0].clientY - rect.top) * scaleY - player.h/2;
-    player.y = Math.max(0, Math.min(H - player.h, player.y));
-  }, {passive:false});
-
-  $('btn-home-play').addEventListener('click', showGameScreen);
-  $('btn-start').addEventListener('click', startGame);
-  $('btn-back').addEventListener('click', () => { SFX.click(); showScreen('home'); });
-  $('btn-new').addEventListener('click', showGameScreen);
-  $('btn-sound').addEventListener('click', toggleSound);
-  $('btn-pause').addEventListener('click', () => { SFX.click(); togglePause(); });
-})();
+    const cv = view.canvas;
+    const pointers = new Map();
+    const steer = e => {
+      const { u, v } = fromXY(view.toLocal(e).x, view.toLocal(e).y);
+      if (pvp && v < V / 2) op.target = u; else me.target = u;
+    };
+    cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); pointers.set(e.pointerId, 1); steer(e); });
+    cv.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' || pointers.has(e.pointerId)) steer(e); });
+    ['pointerup', 'pointercancel'].forEach(ev => cv.addEventListener(ev, e => pointers.delete(e.pointerId)));
+    // Both arrow pairs steer player 1; W/S/A/D steer player 2 (u axis = along the paddle).
+    const kmap = {
+      ArrowLeft: ['p1', -1], ArrowUp: ['p1', -1], ArrowRight: ['p1', 1], ArrowDown: ['p1', 1],
+      a: ['p2', -1], w: ['p2', -1], d: ['p2', 1], s: ['p2', 1],
+    };
+    api.onKey(e => {
+      const m = kmap[e.key];
+      if (!m) return;
+      e.preventDefault(); keys[m[0]] = m[1];
+    });
+    api.onKey(e => {
+      const m = kmap[e.key];
+      if (m && keys[m[0]] === m[1]) { keys[m[0]] = 0; (m[0] === 'p1' ? me : op).target = (m[0] === 'p1' ? me : op).u; }
+    }, 'keyup');
+    api.hud('me', 0); api.hud('op', 0);
+    return {};
+  },
+});

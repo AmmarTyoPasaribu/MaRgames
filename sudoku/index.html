@@ -1,87 +1,25 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Sudoku — MaRgames</title>
-  <meta name="description" content="Play Sudoku with 3 difficulty levels!">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css">
-  <link rel="icon" href="../logo.png">
-  <link rel="manifest" href="../manifest.json">
-  <meta name="theme-color" content="#07070d">
-  <link rel="apple-touch-icon" href="../logo.png">
+  <meta name="description" content="Fill the grid — every row, column and box 1 to 9. Free to play in your browser on MaRgames — no downloads, works offline.">
+  <meta name="theme-color" content="#05060f">
+  <link rel="icon" href="/assets/icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/assets/icons/icon-192.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Sudoku — MaRgames">
+  <meta property="og:description" content="Fill the grid — every row, column and box 1 to 9">
+  <meta property="og:image" content="/assets/og.png">
+  <link rel="preload" href="/assets/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/core/theme-init.js"></script>
+  <link rel="stylesheet" href="/core/core.css">
+  <link rel="stylesheet" href="/sudoku/game.css">
+  <script type="module" src="/sudoku/game.js"></script>
 </head>
 <body>
-  <div class="bg-particles" id="bg-particles"></div>
-
-  <div id="screen-home" class="screen screen--active">
-    <div class="home">
-      <div class="home__hero">
-        <div class="home__logo">🔠</div>
-        <h1 class="home__title"><span class="accent">Sudoku</span></h1>
-        <p class="home__subtitle">Logic number puzzle</p>
-        <p class="home__author">by <span class="accent">MaRnevorget</span></p>
-      </div>
-      <div class="home__cards">
-        <button class="mode-card" data-diff="easy">
-          <span class="mode-card__emoji">😊</span>
-          <div class="mode-card__info"><h3>Easy</h3><p>38 clues given</p></div>
-          <span class="mode-card__go">▶</span>
-        </button>
-        <button class="mode-card" data-diff="medium">
-          <span class="mode-card__emoji">🤔</span>
-          <div class="mode-card__info"><h3>Medium</h3><p>30 clues given</p></div>
-          <span class="mode-card__go">▶</span>
-        </button>
-        <button class="mode-card" data-diff="hard">
-          <span class="mode-card__emoji">🤯</span>
-          <div class="mode-card__info"><h3>Hard</h3><p>24 clues given</p></div>
-          <span class="mode-card__go">▶</span>
-        </button>
-      </div>
-      <div class="home__howto">
-        <h2 class="section-label">How to Play</h2>
-        <div class="howto-grid">
-          <div class="howto-item"><span>🔢</span><p>Fill 1–9 in each row</p></div>
-          <div class="howto-item"><span>📋</span><p>Each column unique</p></div>
-          <div class="howto-item"><span>📦</span><p>Each 3×3 box unique</p></div>
-          <div class="howto-item"><span>🏆</span><p>Complete the puzzle!</p></div>
-        </div>
-      </div>
-      <a href="../" class="home__back">🏠 Back to Dashboard</a>
-    </div>
-  </div>
-
-  <div id="screen-game" class="screen">
-    <div class="app">
-      <div class="topbar">
-        <button class="btn-icon" id="btn-back" title="Back">←</button>
-        <h1 class="topbar__title">🔠 <span class="accent">Sudoku</span></h1>
-        <div class="topbar__right">
-          <button class="btn-icon" id="btn-sound" title="Sound">🔊</button>
-          <button class="btn-icon" id="btn-new" title="New Puzzle">🔄</button>
-        </div>
-      </div>
-      <div class="stats-bar">
-        <div class="stat"><span class="stat-label">Time</span><span class="stat-val" id="timer">00:00</span></div>
-        <div class="stat"><span class="stat-label">Errors</span><span class="stat-val" id="errors">0</span></div>
-        <div class="stat"><span class="stat-label">Best</span><span class="stat-val" id="best">--:--</span></div>
-      </div>
-      <div class="board" id="board"></div>
-      <div class="numpad" id="numpad"></div>
-      <p class="brand">by <strong class="accent">MaRnevorget</strong></p>
-    </div>
-    <div class="win-modal" id="win-modal">
-      <div class="win-modal__content">
-        <div class="win-modal__emoji">🎉</div>
-        <h2>Puzzle Complete!</h2>
-        <p id="win-time"></p>
-        <button class="win-modal__close" id="btn-win-close">Nice!</button>
-      </div>
-    </div>
-  </div>
-  <script src="game.js"></script>
+  <noscript><p style="text-align:center;padding:24px">Sudoku needs JavaScript. <a href="/">MaRgames</a></p></noscript>
 </body>
 </html>

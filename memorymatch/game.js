@@ -1,103 +1,90 @@
-/* Memory Match — Game Engine + SFX */
-(() => {
-  'use strict';
-  const pc = document.getElementById('bg-particles');
-  for (let i = 0; i < 25; i++) { const p = document.createElement('div'); p.classList.add('particle'); const s = Math.random()*4+2; p.style.cssText = `width:${s}px;height:${s}px;left:${Math.random()*100}%;top:${Math.random()*100}%;--dur:${Math.random()*6+4}s;--del:${Math.random()*5}s`; pc.appendChild(p); }
+/* Memory Match — space cards. Adds 3 board sizes, a timer, 2-player turns and keyboard play. */
+import { boot } from '../core/shell.js';
+import { shuffle } from '../core/util.js';
 
-  let audioCtx = null, soundEnabled = true;
-  function getAudioCtx() { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); return audioCtx; }
-  function playTone(f,d,t='sine',v=0.15){ if(!soundEnabled)return; try{const c=getAudioCtx(),o=c.createOscillator(),g=c.createGain();o.type=t;o.frequency.setValueAtTime(f,c.currentTime);g.gain.setValueAtTime(v,c.currentTime);g.gain.exponentialRampToValueAtTime(0.001,c.currentTime+d);o.connect(g);g.connect(c.destination);o.start(c.currentTime);o.stop(c.currentTime+d);}catch(e){} }
-  const SFX = {
-    click()  { playTone(600, 0.08, 'square', 0.08); },
-    flip()   { playTone(700, 0.06, 'triangle', 0.08); },
-    match()  { playTone(880, 0.1, 'sine', 0.12); setTimeout(()=>playTone(1100,0.08,'sine',0.1),60); },
-    wrong()  { playTone(250, 0.15, 'square', 0.08); },
-    win()    { [523,659,784,1047].forEach((f,i)=>setTimeout(()=>playTone(f,0.3,'sine',0.12),i*120)); },
-  };
+const FACES = ['🪐', '🌍', '🌙', '☄️', '🚀', '🛸', '👽', '🌟', '🌞', '🔭', '🛰️', '🌌', '💫', '🌕', '👾', '🌠', '🧑‍🚀', '🌋'];
+const SIZE = { '3x4': [4, 3], '4x4': [4, 4], '6x6': [6, 6], pvp: [4, 4] };
 
-  const EMOJIS = ['🎮','🎲','🎯','🏆','⭐','🔥','💎','🎪','🚀','🌈','🎵','🍕'];
-  const $ = id => document.getElementById(id);
-  const screenHome = $('screen-home'), screenGame = $('screen-game');
-  const gridEl = $('grid'), movesEl = $('moves'), pairsEl = $('pairs'), bestEl = $('best');
-  const overlay = $('overlay');
-  overlay.classList.remove('active'); // ensure hidden on page load
-
-  let cards, flipped, matched, moves, totalPairs, locked, best;
-  best = parseInt(localStorage.getItem('memory_best') || '0');
-  bestEl.textContent = best || '—';
-  const savedSound = localStorage.getItem('memory_sound');
-  soundEnabled = savedSound !== 'off';
-  updateSoundUI();
-
-  function showScreen(name) {
-    screenHome.classList.toggle('screen--active', name === 'home');
-    screenGame.classList.toggle('screen--active', name === 'game');
-  }
-  function toggleSound() { soundEnabled = !soundEnabled; localStorage.setItem('memory_sound', soundEnabled?'on':'off'); updateSoundUI(); if(soundEnabled) SFX.click(); }
-  function updateSoundUI() { $('btn-sound').textContent = soundEnabled ? '🔊' : '🔇'; }
-
-  function shuffle(arr) { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random()*(i+1)); [arr[i],arr[j]]=[arr[j],arr[i]]; } return arr; }
-
-  function createGrid() {
-    totalPairs = 8;
-    const chosen = shuffle([...EMOJIS]).slice(0, totalPairs);
-    cards = shuffle([...chosen, ...chosen]);
-    flipped = []; matched = new Set(); moves = 0; locked = false;
-    movesEl.textContent = 0; pairsEl.textContent = `0/${totalPairs}`;
-    gridEl.innerHTML = '';
-    cards.forEach((emoji, i) => {
-      const card = document.createElement('div');
-      card.className = 'card';
-      card.innerHTML = `<div class="card__inner"><div class="card__face card__front">❓</div><div class="card__face card__back">${emoji}</div></div>`;
-      card.addEventListener('click', () => flipCard(i, card));
-      gridEl.appendChild(card);
+boot({
+  id: 'memorymatch',
+  strings: {
+    en: {
+      'mm.small': '4 × 3', 'mm.smallSub': '6 pairs · warm-up', 'mm.mid': '4 × 4', 'mm.midSub': '8 pairs · classic', 'mm.big': '6 × 6', 'mm.bigSub': '18 pairs · memory marathon',
+      'mm.pvpSub': 'Take turns — a match lets you go again', 'mm.p1': 'Player 1 wins!', 'mm.p2': 'Player 2 wins!', 'mm.turn': '{p}: your turn',
+      'mm.h1': 'Flip two cards. If they match, they stay open.', 'mm.h2': 'Find every pair in as few moves as possible.',
+      'mm.h3': 'Keyboard: arrow keys to move, Enter/Space to flip.',
+    },
+    id: {
+      'mm.small': '4 × 3', 'mm.smallSub': '6 pasang · pemanasan', 'mm.mid': '4 × 4', 'mm.midSub': '8 pasang · klasik', 'mm.big': '6 × 6', 'mm.bigSub': '18 pasang · maraton memori',
+      'mm.pvpSub': 'Bergantian — pasangan cocok boleh main lagi', 'mm.p1': 'Pemain 1 menang!', 'mm.p2': 'Pemain 2 menang!', 'mm.turn': '{p}: giliranmu',
+      'mm.h1': 'Balik dua kartu. Jika cocok, kartu tetap terbuka.', 'mm.h2': 'Temukan semua pasangan dengan langkah sesedikit mungkin.',
+      'mm.h3': 'Keyboard: tombol panah untuk pindah, Enter/Spasi untuk membalik.',
+    },
+  },
+  modes: [
+    { id: '4x4', label: 'mm.mid', sub: 'mm.midSub' }, { id: '3x4', label: 'mm.small', sub: 'mm.smallSub' },
+    { id: '6x6', label: 'mm.big', sub: 'mm.bigSub' }, { id: 'pvp', label: 'mode.pvp', sub: 'mm.pvpSub', kind: 'wins' },
+  ],
+  hud: [{ id: 'moves', label: 'hud.moves' }, { id: 'pairs', label: 'hud.pairs' }, { id: 'time', label: 'hud.time' }],
+  howTo: ['mm.h1', 'mm.h2', 'mm.h3'],
+  create(api) {
+    const pvp = api.mode === 'pvp';
+    const [C, R] = SIZE[api.mode];
+    const pairs = (C * R) / 2;
+    const deck = shuffle([...shuffle(FACES.slice()).slice(0, pairs).flatMap(f => [f, f])]);
+    let open = [], matched = 0, moves = 0, lock = false, turn = 0, done = false;
+    const pts = [0, 0];
+    if (pvp) { api.hudLabel('moves', 'hud.p1'); api.hudLabel('time', 'hud.p2'); }
+    const grid = api.el('div', 'mm-grid');
+    grid.style.setProperty('--c', C); grid.style.setProperty('--r', R);
+    const cards = deck.map((f, i) => {
+      const b = api.el('button', 'mm-card', `<span class="mm-in"><span class="mm-back"></span><span class="mm-face">${f}</span></span>`);
+      b.type = 'button'; b.setAttribute('aria-label', String(i + 1));
+      b.addEventListener('click', () => flip(i));
+      grid.appendChild(b); return b;
     });
-  }
-
-  function flipCard(idx, el) {
-    if (locked || matched.has(idx) || flipped.find(f => f.idx === idx)) return;
-    el.classList.add('flipped');
-    SFX.flip();
-    flipped.push({ idx, el, emoji: cards[idx] });
-    if (flipped.length === 2) {
-      moves++; movesEl.textContent = moves;
-      locked = true;
-      const [a, b] = flipped;
-      if (a.emoji === b.emoji) {
-        matched.add(a.idx); matched.add(b.idx);
-        setTimeout(() => { a.el.classList.add('matched'); b.el.classList.add('matched'); }, 300);
-        SFX.match();
-        pairsEl.textContent = `${matched.size/2}/${totalPairs}`;
-        if (matched.size === cards.length) setTimeout(gameWin, 500);
-        flipped = []; locked = false;
+    api.stage.appendChild(grid);
+    function hud() {
+      if (pvp) { api.hud('moves', pts[0]); api.hud('time', pts[1]); api.status(api.t('mm.turn', { p: api.t(turn ? 'turn.p2' : 'turn.p1') })); }
+      else api.hud('moves', moves);
+      api.hud('pairs', `${matched}/${pairs}`);
+    }
+    function flip(i) {
+      if (lock || done || !api.isPlaying() || cards[i].classList.contains('open')) return;
+      cards[i].classList.add('open'); open.push(i); api.sfx('flip');
+      if (open.length < 2) return;
+      moves++;
+      const [a, b] = open;
+      if (deck[a] === deck[b]) {
+        matched++; open = [];
+        if (pvp) pts[turn]++;
+        setTimeout(() => { cards[a].classList.add('match'); cards[b].classList.add('match'); }, 250);
+        api.sfx('match'); api.haptic(15);
+        hud();
+        if (matched === pairs) finish();
       } else {
-        SFX.wrong();
-        setTimeout(() => { a.el.classList.remove('flipped'); b.el.classList.remove('flipped'); flipped = []; locked = false; }, 800);
+        lock = true; api.sfx('wrong');
+        api.after(750, () => { cards[a].classList.remove('open'); cards[b].classList.remove('open'); open = []; lock = false; if (pvp) { turn ^= 1; hud(); } });
+        hud();
       }
     }
-  }
-
-  function gameWin() {
-    if (!best || moves < best) { best = moves; localStorage.setItem('memory_best', String(best)); bestEl.textContent = best; }
-    SFX.win();
-    $('ov-emoji').textContent = '🎉'; $('ov-title').textContent = 'You Win!';
-    $('ov-msg').textContent = `Completed in ${moves} moves | Best: ${best}`;
-    overlay.classList.add('active');
-  }
-
-  function startGame() { overlay.classList.remove('active'); createGrid(); }
-
-  function showGameScreen() {
-    SFX.click(); showScreen('game');
-    createGrid();
-    $('ov-emoji').textContent = '🃏'; $('ov-title').textContent = 'Ready?';
-    $('ov-msg').textContent = 'Find all matching pairs!';
-    overlay.classList.add('active');
-  }
-
-  $('btn-home-play').addEventListener('click', showGameScreen);
-  $('btn-start').addEventListener('click', startGame);
-  $('btn-back').addEventListener('click', () => { SFX.click(); showScreen('home'); });
-  $('btn-new').addEventListener('click', showGameScreen);
-  $('btn-sound').addEventListener('click', toggleSound);
-})();
+    function finish() {
+      done = true; api.sfx('win');
+      if (pvp) {
+        const w = pts[0] === pts[1] ? -1 : pts[0] > pts[1] ? 0 : 1;
+        api.end({ draw: w < 0, title: w < 0 ? null : api.t(w ? 'mm.p2' : 'mm.p1'), stats: [['hud.p1', pts[0]], ['hud.p2', pts[1]]], delay: 900 });
+      } else {
+        api.end({ score: moves, won: true, stats: [['hud.time', api.fmtTime(api.elapsed())]], delay: 900 });
+      }
+    }
+    let focus = 0;
+    api.onKey(e => {
+      const mv = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -C, ArrowDown: C }[e.key];
+      if (mv) { e.preventDefault(); focus = Math.max(0, Math.min(deck.length - 1, focus + mv)); cards[focus].focus(); }
+    });
+    if (!pvp) api.every(500, () => api.hud('time', api.fmtTime(api.elapsed())));
+    api.hud('time', pvp ? 0 : '00:00');
+    hud();
+    return {};
+  },
+});

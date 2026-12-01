@@ -1,0 +1,11 @@
+.ck-board { --b: min(var(--sw, 94vw), var(--sh, 60vh), 600px); width: var(--b); height: var(--b); display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr); border-radius: 14px; overflow: hidden; box-shadow: 0 0 0 2px rgba(160, 170, 255, .3), var(--shadow); }
+.ck-sq { border: 0; padding: 0; display: grid; place-items: center; min-width: 0; min-height: 0; position: relative; }
+.ck-sq.light { background: #232a55; } .ck-sq.dark { background: #0f1330; }
+.ck-sq.last { box-shadow: inset 0 0 0 100px rgba(251, 191, 36, .14); }
+.ck-sq.sel { box-shadow: inset 0 0 0 3px var(--solar-400); }
+.ck-sq.can .ck-pc { box-shadow: 0 0 0 3px rgba(255, 255, 255, .55), 0 4px 10px rgba(0, 0, 0, .5); }
+.ck-sq.tgt::after { content: ''; width: 30%; height: 30%; border-radius: 50%; background: rgba(251, 191, 36, .7); box-shadow: 0 0 12px var(--solar-400); }
+.ck-pc { width: 76%; height: 76%; border-radius: 50%; display: grid; place-items: center; box-shadow: inset 0 -5px 0 rgba(0, 0, 0, .25), 0 4px 10px rgba(0, 0, 0, .5); transition: transform .15s; }
+.ck-pc.p1 { background: radial-gradient(circle at 35% 30%, #fff6, transparent 45%), var(--c-p1); }
+.ck-pc.p2 { background: radial-gradient(circle at 35% 30%, #fff6, transparent 45%), var(--c-p2); }
+.ck-pc.king::after { content: '♛'; font-size: calc(var(--b) * .05); color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }

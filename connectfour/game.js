@@ -1,341 +1,175 @@
-/* Connect Four — Game Engine + Home Screen + SFX + Minimax AI */
-(() => {
-  'use strict';
+/* Connect Four — adds 3 AI levels (was a single depth-5 AI), who-starts option, undo in 2-player mode,
+ * keyboard play (1–7), falling-disc animation and colour-blind friendly discs. */
+import { boot } from '../core/shell.js';
 
-  const ROWS = 6, COLS = 7;
-
-  // ─── PARTICLES ───────────────────────────
-  const pc = document.getElementById('bg-particles');
-  for (let i = 0; i < 25; i++) {
-    const p = document.createElement('div'); p.classList.add('particle');
-    const s = Math.random()*4+2;
-    p.style.cssText = `width:${s}px;height:${s}px;left:${Math.random()*100}%;top:${Math.random()*100}%;--dur:${Math.random()*6+4}s;--del:${Math.random()*5}s`;
-    pc.appendChild(p);
-  }
-
-  // ─── SOUND ENGINE ────────────────────────
-  let audioCtx = null;
-  let soundEnabled = true;
-
-  function getAudioCtx() {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    return audioCtx;
-  }
-
-  function playTone(freq, duration, type = 'sine', vol = 0.15) {
-    if (!soundEnabled) return;
-    try {
-      const ctx = getAudioCtx();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(freq, ctx.currentTime);
-      gain.gain.setValueAtTime(vol, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
-      osc.connect(gain); gain.connect(ctx.destination);
-      osc.start(ctx.currentTime); osc.stop(ctx.currentTime + duration);
-    } catch(e) {}
-  }
-
-  const SFX = {
-    click()  { playTone(600, 0.08, 'square', 0.08); },
-    drop1()  { playTone(300, 0.1, 'triangle', 0.12); },
-    drop2()  { playTone(380, 0.1, 'triangle', 0.12); },
-    win()    { [523,659,784,1047].forEach((f,i) => setTimeout(() => playTone(f, 0.3, 'sine', 0.12), i*120)); },
-    lose()   { [400,350,300,250].forEach((f,i) => setTimeout(() => playTone(f, 0.25, 'sine', 0.1), i*120)); },
-    draw()   { playTone(350, 0.3, 'triangle', 0.1); setTimeout(() => playTone(350, 0.3, 'triangle', 0.1), 200); },
-  };
-
-  // ─── DOM ─────────────────────────────────
-  const $ = id => document.getElementById(id);
-  const screenHome = $('screen-home');
-  const screenGame = $('screen-game');
-  const boardEl = $('board');
-  const statusEl = $('status');
-
-  // ─── STATE ───────────────────────────────
-  let board, currentPlayer, gameOver, vsAI, aiTimer = null;
-  let stats = JSON.parse(localStorage.getItem('c4_stats') || '{"p1":0,"p2":0,"d":0}');
-
-  function showScreen(name) {
-    if (aiTimer) { clearTimeout(aiTimer); aiTimer = null; }
-    screenHome.classList.toggle('screen--active', name === 'home');
-    screenGame.classList.toggle('screen--active', name === 'game');
-  }
-
-  // ─── SOUND TOGGLE ────────────────────────
-  const savedSound = localStorage.getItem('c4_sound');
-  soundEnabled = savedSound !== 'off';
-  updateSoundUI();
-
-  function toggleSound() {
-    soundEnabled = !soundEnabled;
-    localStorage.setItem('c4_sound', soundEnabled ? 'on' : 'off');
-    updateSoundUI();
-    if (soundEnabled) SFX.click();
-  }
-
-  function updateSoundUI() {
-    $('btn-sound').textContent = soundEnabled ? '🔊' : '🔇';
-  }
-
-  // ─── SCORE DISPLAY ──────────────────────
-  function updateScores() {
-    $('p1-wins').textContent = stats.p1;
-    $('p2-wins').textContent = stats.p2;
-    $('draws').textContent = stats.d;
-  }
-
-  // ─── BOARD HELPERS ───────────────────────
-  const idx = (r, c) => r * COLS + c;
-
-  function dropRow(bd, col) {
-    for (let r = ROWS - 1; r >= 0; r--) {
-      if (!bd[idx(r, col)]) return r;
+const R = 6, C = 7;
+const ORDER = [3, 2, 4, 1, 5, 0, 6];
+const idx = (r, c) => r * C + c;
+export function dropRow(b, c) { for (let r = R - 1; r >= 0; r--) if (!b[idx(r, c)]) return r; return -1; }
+export function findWin(b, r, c) {
+  const p = b[idx(r, c)]; if (!p) return null;
+  for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]]) {
+    const cells = [[r, c]];
+    for (const s of [1, -1]) {
+      let y = r + dr * s, x = c + dc * s;
+      while (y >= 0 && y < R && x >= 0 && x < C && b[idx(y, x)] === p) { cells.push([y, x]); y += dr * s; x += dc * s; }
     }
-    return -1;
+    if (cells.length >= 4) return cells;
   }
-
-  function findWin(bd, r, c) {
-    const p = bd[idx(r, c)];
-    if (!p) return null;
-    const dirs = [[0,1],[1,0],[1,1],[1,-1]];
-    for (const [dr, dc] of dirs) {
-      let cells = [[r, c]];
-      let nr = r + dr, nc = c + dc;
-      while (nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS && bd[idx(nr, nc)] === p) { cells.push([nr, nc]); nr += dr; nc += dc; }
-      nr = r - dr; nc = c - dc;
-      while (nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS && bd[idx(nr, nc)] === p) { cells.push([nr, nc]); nr -= dr; nc -= dc; }
-      if (cells.length >= 4) return cells;
-    }
-    return null;
-  }
-
-  function isFull(bd) {
-    for (let c = 0; c < COLS; c++) if (!bd[idx(0, c)]) return false;
-    return true;
-  }
-
-  // ─── RENDER ──────────────────────────────
-  function init() {
-    board = new Array(ROWS * COLS).fill(0);
-    currentPlayer = 1;
-    gameOver = false;
-    if (aiTimer) { clearTimeout(aiTimer); aiTimer = null; }
-    statusEl.textContent = "Red's turn";
-    boardEl.innerHTML = '';
-    boardEl.className = 'board';
-    for (let r = 0; r < ROWS; r++) {
-      for (let c = 0; c < COLS; c++) {
-        const cell = document.createElement('div');
-        cell.classList.add('col-hit');
-        cell.dataset.col = c;
-        cell.dataset.row = r;
-        const disc = document.createElement('div');
-        disc.classList.add('disc');
-        cell.appendChild(disc);
-        boardEl.appendChild(cell);
-      }
-    }
-    updateScores();
-  }
-
-  function handleColumn(col) {
-    if (gameOver) return;
-    if (vsAI && currentPlayer === 2) return;
-    dropInColumn(col);
-  }
-
-  function dropInColumn(col) {
-    const row = dropRow(board, col);
-    if (row === -1) return;
-    board[idx(row, col)] = currentPlayer;
-    const cell = boardEl.querySelector(`.col-hit[data-row="${row}"][data-col="${col}"]`);
-    const disc = cell.querySelector('.disc');
-    disc.classList.add(currentPlayer === 1 ? 'p1' : 'p2', 'drop');
-
-    currentPlayer === 1 ? SFX.drop1() : SFX.drop2();
-
-    const win = findWin(board, row, col);
-    if (win) {
-      gameOver = true;
-      statusEl.textContent = currentPlayer === 1 ? '🎉 Red Wins!' : '🎉 Yellow Wins!';
-      win.forEach(([r, c]) => boardEl.querySelector(`.col-hit[data-row="${r}"][data-col="${c}"]`).classList.add('win-cell'));
-      if (currentPlayer === 1) { stats.p1++; SFX.win(); }
-      else { stats.p2++; if (vsAI) SFX.lose(); else SFX.win(); }
-      localStorage.setItem('c4_stats', JSON.stringify(stats));
-      updateScores();
-      return;
-    }
-
-    if (isFull(board)) {
-      gameOver = true;
-      statusEl.textContent = "🤝 It's a Draw!";
-      stats.d++;
-      localStorage.setItem('c4_stats', JSON.stringify(stats));
-      updateScores();
-      SFX.draw();
-      return;
-    }
-
-    currentPlayer = currentPlayer === 1 ? 2 : 1;
-    statusEl.textContent = currentPlayer === 1 ? "Red's turn" : "Yellow's turn";
-
-    if (!gameOver && vsAI && currentPlayer === 2) {
-      aiTimer = setTimeout(() => {
-        aiTimer = null;
-        if (gameOver) return;
-        const col2 = bestMove(board);
-        if (col2 !== -1) dropInColumn(col2);
-      }, 400);
-    }
-  }
-
-  // ─── MINIMAX AI (alpha-beta) ─────────────
-  const AI_DEPTH = 5;
-
-  function validCols(bd) {
-    const cols = [];
-    for (let c = 0; c < COLS; c++) if (!bd[idx(0, c)]) cols.push(c);
-    return cols;
-  }
-
-  function windowScore(cells, piece) {
-    const opp = piece === 1 ? 2 : 1;
-    let pc = 0, oc = 0, ec = 0;
-    for (const v of cells) { if (v === piece) pc++; else if (v === opp) oc++; else ec++; }
-    if (pc === 4) return 100000;
-    if (pc === 3 && ec === 1) return 100;
-    if (pc === 2 && ec === 2) return 10;
-    if (oc === 3 && ec === 1) return -120;
-    if (oc === 2 && ec === 2) return -8;
+  return null;
+}
+function evaluate(b, me) {
+  const op = me === 1 ? 2 : 1;
+  let s = 0;
+  for (let r = 0; r < R; r++) if (b[idx(r, 3)] === me) s += 3; else if (b[idx(r, 3)] === op) s -= 3;
+  const win = (cells) => {
+    let m = 0, o = 0;
+    for (const [y, x] of cells) { const v = b[idx(y, x)]; if (v === me) m++; else if (v === op) o++; }
+    if (m && o) return 0;
+    if (m === 3) return 5; if (m === 2) return 2;
+    if (o === 3) return -6; if (o === 2) return -2;
     return 0;
+  };
+  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]]) {
+    const er = r + dr * 3, ec = c + dc * 3;
+    if (er < 0 || er >= R || ec < 0 || ec >= C) continue;
+    s += win([0, 1, 2, 3].map(k => [r + dr * k, c + dc * k]));
   }
-
-  function evaluate(bd, piece) {
-    let score = 0;
-    // center column preference
-    for (let r = 0; r < ROWS; r++) if (bd[idx(r, 3)] === piece) score += 6;
-
-    // horizontal
-    for (let r = 0; r < ROWS; r++)
-      for (let c = 0; c < COLS - 3; c++)
-        score += windowScore([bd[idx(r,c)],bd[idx(r,c+1)],bd[idx(r,c+2)],bd[idx(r,c+3)]], piece);
-    // vertical
-    for (let c = 0; c < COLS; c++)
-      for (let r = 0; r < ROWS - 3; r++)
-        score += windowScore([bd[idx(r,c)],bd[idx(r+1,c)],bd[idx(r+2,c)],bd[idx(r+3,c)]], piece);
-    // diag down-right
-    for (let r = 0; r < ROWS - 3; r++)
-      for (let c = 0; c < COLS - 3; c++)
-        score += windowScore([bd[idx(r,c)],bd[idx(r+1,c+1)],bd[idx(r+2,c+2)],bd[idx(r+3,c+3)]], piece);
-    // diag up-right
-    for (let r = 3; r < ROWS; r++)
-      for (let c = 0; c < COLS - 3; c++)
-        score += windowScore([bd[idx(r,c)],bd[idx(r-1,c+1)],bd[idx(r-2,c+2)],bd[idx(r-3,c+3)]], piece);
-
-    return score;
+  return s;
+}
+export function bestMove(b, me, depth) {
+  const op = me === 1 ? 2 : 1;
+  function ab(d, alpha, beta, turn, lastR, lastC) {
+    if (lastR >= 0 && findWin(b, lastR, lastC)) return turn === me ? -100000 - d : 100000 + d;
+    if (b.every(Boolean)) return 0;
+    if (d === 0) return evaluate(b, me);
+    let best = turn === me ? -Infinity : Infinity;
+    for (const c of ORDER) {
+      const r = dropRow(b, c); if (r < 0) continue;
+      b[idx(r, c)] = turn;
+      const v = ab(d - 1, alpha, beta, turn === me ? op : me, r, c);
+      b[idx(r, c)] = 0;
+      if (turn === me) { best = Math.max(best, v); alpha = Math.max(alpha, v); }
+      else { best = Math.min(best, v); beta = Math.min(beta, v); }
+      if (beta <= alpha) break;
+    }
+    return best;
   }
-
-  function hasAnyWin(bd) {
-    for (let r = 0; r < ROWS; r++) {
-      for (let c = 0; c < COLS; c++) {
-        if (bd[idx(r, c)] && findWin(bd, r, c)) return true;
-      }
-    }
-    return false;
+  let best = -Infinity, moves = [];
+  for (const c of ORDER) {
+    const r = dropRow(b, c); if (r < 0) continue;
+    b[idx(r, c)] = me;
+    const v = ab(depth - 1, -Infinity, Infinity, op, r, c);
+    b[idx(r, c)] = 0;
+    if (v > best) { best = v; moves = [c]; } else if (v === best) moves.push(c);
   }
+  return moves[Math.floor(Math.random() * moves.length)] ?? -1;
+}
 
-  function minimax(bd, depth, alpha, beta, maximizing) {
-    const cols = validCols(bd);
-    const full = cols.length === 0;
-    const win = hasAnyWin(bd);
-
-    if (win) {
-      // the player who just moved caused this; since we check after simulated move,
-      // scoring handled by caller context via large constant
-      return maximizing ? -1000000 + (AI_DEPTH - depth) : 1000000 - (AI_DEPTH - depth);
+boot({
+  id: 'connectfour',
+  strings: {
+    en: {
+      'cf.easySub': 'Casual opponent', 'cf.mediumSub': 'Looks 4 moves ahead', 'cf.hardSub': 'Looks 7 moves ahead', 'cf.pvpSub': 'Pass the device',
+      'cf.start': 'Who starts', 'cf.you': 'You', 'cf.ai': 'Opponent', 'cf.alt': 'Take turns',
+      'cf.p1': 'Pink wins!', 'cf.p2': 'Cyan wins!', 'cf.turn1': 'Pink to move', 'cf.turn2': 'Cyan to move',
+      'cf.h1': 'Drop discs into the columns. Four in a row — across, down or diagonally — wins.',
+      'cf.h2': 'Tap a column or press 1–7. You play pink.', 'cf.h3': '2-player mode has undo (U).',
+    },
+    id: {
+      'cf.easySub': 'Lawan santai', 'cf.mediumSub': 'Melihat 4 langkah ke depan', 'cf.hardSub': 'Melihat 7 langkah ke depan', 'cf.pvpSub': 'Bergantian di satu perangkat',
+      'cf.start': 'Siapa mulai', 'cf.you': 'Kamu', 'cf.ai': 'Lawan', 'cf.alt': 'Bergantian',
+      'cf.p1': 'Merah muda menang!', 'cf.p2': 'Biru muda menang!', 'cf.turn1': 'Giliran merah muda', 'cf.turn2': 'Giliran biru muda',
+      'cf.h1': 'Jatuhkan cakram ke kolom. Empat sejajar — mendatar, menurun, atau diagonal — menang.',
+      'cf.h2': 'Tap kolom atau tekan 1–7. Kamu bermain merah muda.', 'cf.h3': 'Mode 2 pemain punya urungkan (U).',
+    },
+  },
+  modes: [
+    { id: 'easy', label: 'mode.easy', sub: 'cf.easySub' }, { id: 'medium', label: 'mode.medium', sub: 'cf.mediumSub' },
+    { id: 'hard', label: 'mode.hard', sub: 'cf.hardSub' }, { id: 'pvp', label: 'mode.pvp', sub: 'cf.pvpSub' },
+  ],
+  options: [{ id: 'start', type: 'select', label: 'cf.start', def: 'alt', choices: [{ id: 'you', label: 'cf.you' }, { id: 'ai', label: 'cf.ai' }, { id: 'alt', label: 'cf.alt' }] }],
+  hud: [{ id: 'p1', label: 'hud.p1' }, { id: 'd', label: { en: 'Draws', id: 'Seri' } }, { id: 'p2', label: 'hud.p2' }],
+  howTo: ['cf.h1', 'cf.h2', 'cf.h3'],
+  pausable: false,
+  create(api) {
+    const pvp = api.mode === 'pvp';
+    const depth = { easy: 2, medium: 4, hard: 7 }[api.mode];
+    const ex = api.data().extra;
+    const tally = (ex.tally && ex.tally[api.mode]) || { p1: 0, p2: 0, d: 0, n: 0 };
+    let turn = api.options.start === 'ai' ? 2 : api.options.start === 'you' ? 1 : (tally.n % 2 ? 2 : 1);
+    const b = Array(R * C).fill(0), history = [];
+    let over = false, thinking = false;
+    const board = api.el('div', 'cf-board');
+    const cells = [];
+    for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
+      const cell = api.el('button', 'cf-cell'); cell.type = 'button'; cell.dataset.c = c;
+      cell.setAttribute('aria-label', `${c + 1}`);
+      cell.addEventListener('click', () => human(c));
+      board.appendChild(cell); cells.push(cell);
     }
-    if (full) return 0;
-    if (depth === 0) return evaluate(bd, 2) - evaluate(bd, 1);
-
-    if (maximizing) {
-      let best = -Infinity;
-      for (const c of cols) {
-        const r = dropRow(bd, c);
-        bd[idx(r, c)] = 2;
-        const val = minimax(bd, depth - 1, alpha, beta, false);
-        bd[idx(r, c)] = 0;
-        best = Math.max(best, val);
-        alpha = Math.max(alpha, best);
-        if (alpha >= beta) break;
-      }
-      return best;
-    } else {
-      let best = Infinity;
-      for (const c of cols) {
-        const r = dropRow(bd, c);
-        bd[idx(r, c)] = 1;
-        const val = minimax(bd, depth - 1, alpha, beta, true);
-        bd[idx(r, c)] = 0;
-        best = Math.min(best, val);
-        beta = Math.min(beta, best);
-        if (alpha >= beta) break;
-      }
-      return best;
+    api.stage.appendChild(board);
+    board.addEventListener('pointerover', e => { const t = e.target.closest('.cf-cell'); board.dataset.hover = t ? t.dataset.c : ''; });
+    board.addEventListener('pointerleave', () => { board.dataset.hover = ''; });
+    const hud = () => { api.hud('p1', tally.p1); api.hud('p2', tally.p2); api.hud('d', tally.d); };
+    if (!pvp) { api.hudLabel('p1', 'hud.you'); api.hudLabel('p2', 'hud.ai'); }
+    hud();
+    function status() {
+      if (over) return;
+      board.dataset.turn = turn;
+      api.status(pvp ? api.t(turn === 1 ? 'cf.turn1' : 'cf.turn2') : api.t(turn === 1 ? 'turn.you' : 'turn.ai'));
     }
-  }
-
-  function bestMove(bd) {
-    const cols = validCols(bd).sort((a, b) => Math.abs(3 - a) - Math.abs(3 - b));
-    if (cols.length === 0) return -1;
-
-    // immediate win check
-    for (const c of cols) {
-      const r = dropRow(bd, c);
-      bd[idx(r, c)] = 2;
-      const win = findWin(bd, r, c);
-      bd[idx(r, c)] = 0;
-      if (win) return c;
+    function drop(c) {
+      const r = dropRow(b, c); if (r < 0) return false;
+      b[idx(r, c)] = turn; history.push([r, c]);
+      const disc = api.el('span', `cf-disc p${turn}`);
+      disc.style.setProperty('--fall', r + 1);
+      cells[idx(r, c)].appendChild(disc);
+      api.sfx(turn === 1 ? 'place' : 'place2'); api.haptic(10);
+      const w = findWin(b, r, c);
+      if (w) { finish(turn, w); return true; }
+      if (b.every(Boolean)) { finish(0); return true; }
+      turn = turn === 1 ? 2 : 1; status();
+      if (!pvp && turn === 2) aiTurn();
+      return true;
     }
-    // immediate block check
-    for (const c of cols) {
-      const r = dropRow(bd, c);
-      bd[idx(r, c)] = 1;
-      const win = findWin(bd, r, c);
-      bd[idx(r, c)] = 0;
-      if (win) return c;
+    function aiTurn() {
+      thinking = true;
+      api.after(350, () => {
+        let c;
+        if (api.mode === 'easy' && Math.random() < 0.35) { const free = ORDER.filter(x => dropRow(b, x) >= 0); c = free[Math.floor(Math.random() * free.length)]; }
+        else c = bestMove(b, 2, depth);
+        thinking = false;
+        if (!over && c >= 0) drop(c);
+      });
     }
-
-    let best = -Infinity, move = cols[0];
-    for (const c of cols) {
-      const r = dropRow(bd, c);
-      bd[idx(r, c)] = 2;
-      const val = minimax(bd, AI_DEPTH - 1, -Infinity, Infinity, false);
-      bd[idx(r, c)] = 0;
-      if (val > best) { best = val; move = c; }
+    function human(c) {
+      if (over || thinking || !api.isPlaying() || (!pvp && turn === 2)) return;
+      drop(c);
     }
-    return move;
-  }
-
-  // ─── EVENTS ─────────────────────────────
-  boardEl.addEventListener('click', e => {
-    const cell = e.target.closest('.col-hit');
-    if (!cell) return;
-    handleColumn(parseInt(cell.dataset.col, 10));
-  });
-
-  boardEl.addEventListener('mousemove', e => {
-    const cell = e.target.closest('.col-hit');
-    boardEl.className = 'board' + (cell ? ' col-hover-' + cell.dataset.col : '');
-  });
-  boardEl.addEventListener('mouseleave', () => { boardEl.className = 'board'; });
-
-  $('btn-play-ai').addEventListener('click', () => { SFX.click(); vsAI = true; showScreen('game'); init(); });
-  $('btn-play-pvp').addEventListener('click', () => { SFX.click(); vsAI = false; showScreen('game'); init(); });
-  $('btn-back').addEventListener('click', () => { SFX.click(); showScreen('home'); });
-  $('btn-new').addEventListener('click', () => { SFX.click(); init(); });
-  $('btn-sound').addEventListener('click', toggleSound);
-
-  updateScores();
-})();
+    function undo() {
+      if (!pvp || over || !history.length) return;
+      const [r, c] = history.pop();
+      b[idx(r, c)] = 0; cells[idx(r, c)].innerHTML = '';
+      turn = turn === 1 ? 2 : 1; status(); api.sfx('rotate');
+    }
+    function finish(p, cellsWin) {
+      over = true; tally.n++;
+      if (p === 0) tally.d++; else tally['p' + p]++;
+      api.saveExtra({ tally: { ...(api.data().extra.tally || {}), [api.mode]: tally } });
+      hud(); api.status('');
+      if (cellsWin) cellsWin.forEach(([y, x]) => cells[idx(y, x)].classList.add('win'));
+      board.dataset.turn = '';
+      if (pvp) { api.sfx(p ? 'win' : 'draw'); api.end({ draw: !p, title: p ? api.t(p === 1 ? 'cf.p1' : 'cf.p2') : null, delay: 1000 }); }
+      else { api.sfx(!p ? 'draw' : p === 1 ? 'win' : 'lose'); api.end({ won: p ? p === 1 : undefined, draw: !p, delay: 1000 }); }
+    }
+    api.onKey(e => {
+      if (e.key >= '1' && e.key <= '7') human(+e.key - 1);
+      if (e.key === 'u' || e.key === 'U') undo();
+    });
+    if (pvp) { const u = api.button('undo', 'btn.undo', undo, 'ctrl-btn--wide'); u.innerHTML += `<span class="ctrl-text">${api.t('btn.undo')}</span>`; api.controls.appendChild(u); }
+    status();
+    if (!pvp && turn === 2) aiTurn();
+    return {};
+  },
+});

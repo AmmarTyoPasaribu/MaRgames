@@ -1,0 +1,35 @@
+.wo-wrap { display: grid; place-items: center; width: 100%; height: 100%; }
+.wo-grid { --t: min(calc((var(--sw, 94vw) - 40px) / 5), calc((var(--sh, 50vh) - 30px) / 6), 62px); display: grid; gap: 6px; }
+.wo-row { display: grid; grid-template-columns: repeat(5, var(--t)); gap: 6px; }
+.wo-row.shake { animation: wo-shake .4s; }
+.wo-row.bounce .wo-tile { animation: wo-bounce .5s ease; }
+.wo-row.bounce .wo-tile:nth-child(2) { animation-delay: .08s; } .wo-row.bounce .wo-tile:nth-child(3) { animation-delay: .16s; }
+.wo-row.bounce .wo-tile:nth-child(4) { animation-delay: .24s; } .wo-row.bounce .wo-tile:nth-child(5) { animation-delay: .32s; }
+.wo-tile {
+  width: var(--t); height: var(--t); display: grid; place-items: center; border-radius: 10px;
+  border: 2px solid var(--border); background: var(--surface); font-family: var(--font-display); font-weight: 700;
+  font-size: calc(var(--t) * .5); text-transform: uppercase; color: var(--text);
+}
+.wo-tile.filled { border-color: var(--border-strong); animation: wo-pop .1s; }
+.wo-tile.flip { animation: wo-flip .56s ease both; }
+.wo-tile.rev { border-color: transparent; color: #fff; }
+.wo-tile.correct, .wo-key.correct { background: var(--c-good); border-color: transparent; color: #04130c; }
+.wo-tile.present, .wo-key.present { background: var(--c-warn); border-color: transparent; color: #1a1300; }
+:root.colorblind .wo-tile.present, :root.colorblind .wo-key.present { color: #fff; }
+.wo-tile.absent, .wo-key.absent { background: #2a3050; border-color: transparent; color: #9aa0c4; }
+:root[data-theme="light"] .wo-tile.absent, :root[data-theme="light"] .wo-key.absent { background: #8a90ad; color: #fff; }
+@keyframes wo-flip { 0% { transform: rotateX(0); } 50% { transform: rotateX(90deg); } 100% { transform: rotateX(0); } }
+@keyframes wo-pop { 50% { transform: scale(1.08); } }
+@keyframes wo-shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+@keyframes wo-bounce { 40% { transform: translateY(-14px); } }
+.wo-kb { display: grid; gap: 6px; width: min(520px, 100%); }
+.wo-kbrow { display: flex; gap: 5px; justify-content: center; }
+.wo-key {
+  flex: 1; max-width: 46px; height: 52px; border-radius: 8px; border: 0; background: var(--surface-2);
+  color: var(--text); font-weight: 700; font-size: .95rem; display: grid; place-items: center; padding: 0;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+.wo-key.wide { flex: 1.6; max-width: 72px; font-size: .78rem; }
+.wo-key .ic { width: 20px; height: 20px; }
+.wo-key:active { transform: scale(.95); }
+@media (max-height: 640px) { .wo-key { height: 44px; } }

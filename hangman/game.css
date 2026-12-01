@@ -1,0 +1,18 @@
+.hm-wrap { width: min(640px, 100%); display: grid; gap: 12px; justify-items: center; }
+.hm-scene { position: relative; width: 100%; border-radius: 18px; background: radial-gradient(circle at 80% 20%, rgba(124, 92, 255, .25), transparent 60%), var(--surface); border: 1px solid var(--border); overflow: hidden; }
+.hm-svg { display: block; width: 100%; height: auto; max-height: calc(var(--sh, 40vh) * .42); }
+.hm-astro, .hm-rope { transition: transform .6s ease, d .6s ease, opacity .6s; }
+.hm-tanks { position: absolute; left: 12px; bottom: 10px; display: flex; gap: 4px; }
+.hm-tanks i { width: 12px; height: 20px; border-radius: 4px; border: 1.5px solid var(--accent-2); }
+.hm-tanks i.full { background: var(--accent-2); box-shadow: 0 0 8px var(--accent-2); }
+.hm-cat { font-size: .82rem; text-transform: uppercase; letter-spacing: .1em; color: var(--text-2); font-weight: 700; }
+.hm-word { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.hm-word span { width: clamp(24px, 7vw, 40px); height: clamp(34px, 9vw, 50px); display: grid; place-items: center; border-bottom: 3px solid var(--border-strong); font-family: var(--font-display); font-weight: 700; font-size: clamp(1.2rem, 5vw, 1.8rem); }
+.hm-word span.shown { border-color: var(--accent-2); animation: wo-pop .2s; }
+@keyframes wo-pop { 50% { transform: scale(1.15); } }
+.hm-controls { flex-direction: column; }
+.hm-kb { display: grid; grid-template-columns: repeat(9, 1fr); gap: 5px; width: min(560px, 100%); }
+.hm-key { height: 44px; border-radius: 9px; border: 0; background: var(--surface-2); color: var(--text); font-weight: 700; }
+.hm-key.hit { background: color-mix(in srgb, var(--success) 50%, var(--surface-2)); }
+.hm-key.miss { opacity: .3; }
+.hm-hint { height: 44px; }

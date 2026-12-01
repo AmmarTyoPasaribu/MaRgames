@@ -1,199 +1,187 @@
-/* Wordle — Game Engine + Bilingual (EN/ID) + SFX */
-(() => {
-  'use strict';
+/* Wordle — bilingual. Fixes: guesses are checked against a real dictionary; the Indonesian list no longer
+ * contains 6-letter or invalid words; typing during the flip animation can't corrupt the guess; keys on the
+ * intro screen no longer throw. Adds daily + unlimited modes, hard mode, statistics, share grid. */
+import { boot } from '../core/shell.js';
+import { rng, hashString, dateKey } from '../core/util.js';
 
-  // ─── PARTICLES ───────────────────────────
-  const pc = document.getElementById('bg-particles');
-  for (let i = 0; i < 20; i++) { const p = document.createElement('div'); p.classList.add('particle'); const s = Math.random()*4+2; p.style.cssText = `width:${s}px;height:${s}px;left:${Math.random()*100}%;top:${Math.random()*100}%;--dur:${Math.random()*6+4}s;--del:${Math.random()*5}s`; pc.appendChild(p); }
+const ROWS = 6, LEN = 5;
 
-  // ─── SOUND ENGINE ────────────────────────
-  let audioCtx = null, soundEnabled = true;
-  function getAudioCtx() { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); return audioCtx; }
-  function playTone(f,d,t='sine',v=0.15){ if(!soundEnabled)return; try{const c=getAudioCtx(),o=c.createOscillator(),g=c.createGain();o.type=t;o.frequency.setValueAtTime(f,c.currentTime);g.gain.setValueAtTime(v,c.currentTime);g.gain.exponentialRampToValueAtTime(0.001,c.currentTime+d);o.connect(g);g.connect(c.destination);o.start(c.currentTime);o.stop(c.currentTime+d);}catch(e){} }
-
-  const SFX = {
-    click() { playTone(600, 0.08, 'square', 0.08); },
-    type()  { playTone(400+Math.random()*200, 0.05, 'square', 0.06); },
-    del()   { playTone(300, 0.06, 'triangle', 0.06); },
-    correct(){ [523,659,784,1047].forEach((f,i)=>setTimeout(()=>playTone(f,0.3,'sine',0.12),i*100)); },
-    wrong() { playTone(250, 0.15, 'square', 0.1); },
-    win()   { [523,659,784,1047,1319].forEach((f,i)=>setTimeout(()=>playTone(f,0.3,'sine',0.12),i*100)); },
-    lose()  { [400,350,300,250].forEach((f,i)=>setTimeout(()=>playTone(f,0.25,'sine',0.1),i*120)); },
-  };
-
-  const $ = id => document.getElementById(id);
-  const screenHome = $('screen-home'), screenGame = $('screen-game');
-  const gridEl = $('grid'), kbEl = $('keyboard'), statusEl = $('status');
-  const streakEl = $('streak'), bestEl = $('best');
-  const langBadge = $('lang-badge');
-
-  // ─── WORD LISTS ──────────────────────────
-  const WORDS_EN = ['ABOUT','ABOVE','ABUSE','ACTOR','ACUTE','ADMIT','ADOPT','ADULT','AFTER','AGAIN','AGENT','AGREE','AHEAD','ALARM','ALBUM','ALERT','ALIEN','ALIGN','ALIVE','ALLEY','ALLOW','ALONE','ALTER','ANGEL','ANGER','ANGLE','ANGRY','ANKLE','APART','APPLE','ARENA','ARGUE','ARISE','ASIDE','ASSET','AVOID','AWARD','AWARE','BADLY','BAKER','BASED','BASIC','BASIS','BEACH','BEGAN','BEGIN','BEING','BELOW','BENCH','BIBLE','BLACK','BLADE','BLAME','BLANK','BLAST','BLAZE','BLEED','BLEND','BLIND','BLOCK','BLOOD','BLOWN','BOARD','BONUS','BOUND','BRAIN','BRAND','BRAVE','BREAD','BREAK','BREED','BRICK','BRIEF','BRING','BROAD','BROKE','BROWN','BRUSH','BUILD','BUILT','BUNCH','BURST','BUYER','CABIN','CABLE','CARRY','CATCH','CAUSE','CHAIN','CHAIR','CHASE','CHEAP','CHECK','CHEEK','CHESS','CHEST','CHIEF','CHILD','CHINA','CHUNK','CIVIL','CLAIM','CLASS','CLEAN','CLEAR','CLIMB','CLING','CLOCK','CLOSE','CLOUD','COACH','COAST','COLOR','COUCH','COULD','COUNT','COURT','COVER','CRACK','CRAFT','CRASH','CRAZY','CREAM','CRIME','CROSS','CROWD','CRUEL','CRUSH','CURVE','CYCLE','DAILY','DANCE','DEALT','DEATH','DEBUT','DELAY','DEPTH','DEVIL','DIRTY','DOUBT','DOZEN','DRAFT','DRAIN','DRAMA','DRANK','DRAWN','DREAM','DRESS','DRIED','DRINK','DRIVE','DROVE','DYING','EAGER','EARLY','EARTH','EIGHT','ELECT','ELITE','EMPTY','ENEMY','ENJOY','ENTER','ENTRY','EQUAL','ERROR','EVENT','EVERY','EXACT','EXIST','EXTRA','FAITH','FALSE','FAULT','FEAST','FIELD','FIFTH','FIFTY','FIGHT','FINAL','FIRST','FIXED','FLAME','FLASH','FLEET','FLESH','FLOAT','FLOOD','FLOOR','FLUID','FOCUS','FORCE','FORGE','FORTH','FORTY','FORUM','FOUND','FRAME','FRANK','FRAUD','FRESH','FRONT','FROST','FRUIT','FULLY','GIANT','GIVEN','GLASS','GLIDE','GLOBE','GLORY','GOING','GRACE','GRADE','GRAIN','GRAND','GRANT','GRAPH','GRASP','GRASS','GRAVE','GREAT','GREEN','GRIEF','GRILL','GRIND','GROSS','GROUP','GROWN','GUARD','GUESS','GUEST','GUIDE','GUILT','HAPPY','HARSH','HAUNT','HEART','HEAVY','HEDGE','HELLO','HENCE','HORSE','HOTEL','HOUSE','HUMAN','HUMOR','IDEAL','IMAGE','IMPLY','INDEX','INNER','INPUT','IRONY','ISSUE','IVORY','JOINT','JUDGE','JUICE','JUICY','KNACK','KNEEL','KNIFE','KNOCK','KNOWN','LABEL','LABOR','LARGE','LASER','LATER','LAUGH','LAYER','LEARN','LEASE','LEAVE','LEGAL','LEVEL','LIGHT','LIMIT','LINEN','LIVER','LOGIC','LOOSE','LOVER','LOWER','LOYAL','LUCKY','LUNCH','LYING','MAGIC','MAJOR','MAKER','MARCH','MARRY','MATCH','MAYBE','MAYOR','MEDIA','MERCY','MERIT','METAL','MINOR','MINUS','MIXER','MODEL','MONEY','MONTH','MORAL','MOTOR','MOUNT','MOUSE','MOUTH','MOVED','MOVIE','MUSIC','NAKED','NERVE','NEVER','NIGHT','NOBLE','NOISE','NORTH','NOTED','NOVEL','NURSE','OCCUR','OCEAN','OFFER','OFTEN','ORDER','OTHER','OUTER','OWNER','PAINT','PANEL','PANIC','PAPER','PARTY','PATCH','PAUSE','PEACE','PENNY','PHASE','PHONE','PHOTO','PIANO','PIECE','PILOT','PITCH','PIZZA','PLACE','PLAIN','PLANE','PLANT','PLATE','PLEAD','PLAZA','POINT','POUND','POWER','PRESS','PRICE','PRIDE','PRIME','PRINT','PRIOR','PRIZE','PROOF','PROUD','PROVE','PUNCH','PUPIL','QUEEN','QUEST','QUEUE','QUICK','QUIET','QUITE','QUOTE','RADAR','RADIO','RAISE','RALLY','RANCH','RANGE','RAPID','RATIO','REACH','REACT','READY','REALM','REBEL','REIGN','RELAX','REPLY','RIGHT','RIGID','RIVAL','RIVER','ROBOT','ROCKY','ROGER','ROMAN','ROUGH','ROUND','ROUTE','ROYAL','RUGBY','RURAL','SADLY','SAINT','SALAD','SAUCE','SCALE','SCENE','SCOPE','SCORE','SENSE','SERVE','SEVEN','SHALL','SHAME','SHAPE','SHARE','SHARP','SHEEP','SHEER','SHELF','SHELL','SHIFT','SHINE','SHIRT','SHOCK','SHOOT','SHORT','SHOUT','SIGHT','SINCE','SIXTH','SIXTY','SIZED','SKILL','SKULL','SLAVE','SLEEP','SLICE','SLIDE','SLOPE','SMALL','SMART','SMELL','SMILE','SMOKE','SOLID','SOLVE','SORRY','SOUTH','SPACE','SPARE','SPEAK','SPEED','SPEND','SPENT','SPINE','SPITE','SPLIT','SPOKE','SPOON','SPORT','SPRAY','SQUAD','STACK','STAFF','STAGE','STAKE','STALE','STALL','STAND','STARK','START','STATE','STEAK','STEAL','STEAM','STEEL','STEEP','STEER','STICK','STIFF','STILL','STOCK','STONE','STOOD','STORE','STORM','STORY','STOVE','STRAP','STRAW','STRIP','STUCK','STUDY','STUFF','STYLE','SUGAR','SUITE','SUNNY','SUPER','SURGE','SWAMP','SWEAR','SWEEP','SWEET','SWEPT','SWIFT','SWING','SWORD','SWORE','SWORN','TAKEN','TASTE','TEACH','TEETH','THANK','THEFT','THEME','THERE','THICK','THING','THINK','THIRD','THOSE','THREE','THREW','THROW','THUMB','TIGHT','TIMER','TIRED','TITLE','TODAY','TOKEN','TOTAL','TOUCH','TOUGH','TOWER','TOXIC','TRACE','TRACK','TRADE','TRAIL','TRAIN','TRAIT','TRASH','TREAT','TREND','TRIAL','TRIBE','TRICK','TRIED','TROOP','TRUCK','TRULY','TRUMP','TRUNK','TRUST','TRUTH','TUMOR','TWICE','TWIST','ULTRA','UNDER','UNIFY','UNION','UNITE','UNITY','UNTIL','UPPER','UPSET','URBAN','USAGE','USUAL','VALID','VALUE','VIDEO','VIGOR','VIRAL','VIRUS','VISIT','VITAL','VIVID','VOCAL','VOICE','VOTER','WASTE','WATCH','WATER','WEIGH','WEIRD','WHALE','WHEAT','WHEEL','WHERE','WHICH','WHILE','WHITE','WHOLE','WHOSE','WIDER','WOMAN','WOMEN','WORLD','WORRY','WORSE','WORST','WORTH','WOULD','WOUND','WRITE','WRONG','WROTE','YACHT','YIELD','YOUNG','YOUTH'];
-
-  const WORDS_ID = ['ACARA','ADUAN','AGAMA','AJAIB','AKTOR','ALAMI','ALANG','ALBUM','AMBIL','ANEKA','ANGKA','ANGIN','ANJAL','ANTAR','ANTRI','ASING','ATLET','BABAK','BADAN','BAHAN','BAHAS','BAHWA','BAKAR','BAKTI','BALAS','BAMBU','BANCA','BANTU','BAPAK','BARAT','BARIS','BASAH','BATIK','BATIN','BATAS','BAWAH','BAYAR','BAZAR','BEBAN','BEDAH','BEGAT','BEKAL','BELAH','BELUM','BENAR','BENCI','BENUA','BERAT','BERIT','BESAR','BESOK','BIAYA','BIDAK','BIJAK','BILIK','BINUS','BIOLA','BOBOT','BOLEH','BONUS','BUBUK','BUDAK','BUKIT','BULAN','BULAT','BUMBU','BUNGA','BURUK','BUTAN','CACAT','CAKAP','CALON','CAMAR','CAPAI','CELAH','CEPAT','CERAH','CETAK','CIPTA','CORAK','CUACA','CUCUK','CUKUP','CURAH','CULIK','DADAK','DAMAI','DARAT','DASAR','DAPAT','DATUM','DAWAI','DEKAT','DENDA','DEPAN','DERAS','DERET','DEWAS','DIDIK','DIJUA','DIKIT','DINAS','DOSEN','DUBES','DUNIA','EMBER','EMOSI','EMPAT','ENDAP','GADIS','GAGAL','GALAK','GANDA','GANGU','GARIS','GARPU','GAWAI','GELAR','GELAP','GENAP','GERAM','GERAK','GIGIT','GOSIP','GRASI','GUBAL','GULAI','GUMAM','GURUN','HABIS','HADAP','HAFAL','HARGA','HARUS','HASIL','HELAT','HIBAH','HIDUP','HIJAU','HINAS','HITAM','HITUNG','HOTEL','HUJAN','HUKUM','HUTAN','IBLIS','IKLIM','IKLAN','IKRAR','ILHAM','IMPOR','INDAH','INDUK','INTAI','IRONI','ISTRI','JALAN','JANJI','JARAK','JATUH','JAWAB','JELAK','JELAS','JENUH','JERUK','JILAT','JINAK','JINAK','JUJUR','JULUK','JUMPA','JUANG','JUDUL','KABAR','KABEL','KACAU','KAPAL','KARYA','KASIH','KATAK','KAWIN','KEBAL','KEBUN','KECIL','KEDUA','KERAS','KERJA','KEREN','KESAL','KETAT','KIDAL','KLAIM','KORAN','KORUP','KOTAK','KRONI','KUBUR','KUKUH','KULAK','KUPAS','KUPON','KURSI','KUTIL','KUNCI','LAHAN','LAHIR','LAJUR','LAPAR','LAYAK','LAYAR','LAZIM','LEGAL','LEMAH','LETAK','LIHAT','LIKEN','LILIN','LIPAT','LOGAM','LOMBA','LOKAL','LONCA','LUANG','LUHUR','LUMBA','MAKAN','MAKIN','MALAM','MALAH','MAMPU','MANIS','MARAH','MASAK','MASIH','MASUK','MEDAL','MELAR','MELIK','MEREK','MILIK','MINTA','MIRIP','MOBIL','MOGOK','MORAL','MULIA','MULAI','MURAH','MUSIM','MUTAR','NAKAL','NAMUN','NANTI','NASIB','NEKAT','NIKAH','NYALA','NYATA','OBJEK','OPINI','PACAR','PADAT','PAGAR','PAHAM','PAKAI','PAKAN','PAKET','PANAS','PANDU','PANIK','PARKIR','PASTI','PATAH','PATUT','PEJAL','PELAN','PELET','PENUH','PERAN','PESAN','PIKIR','PILIH','PINTA','POLIS','POLOS','POLOK','POSIT','POTOL','PUASA','PUCAT','PUNAH','PUSAT','PUTIH','RAWAN','REBAH','RILIS','RIMBA','RINDU','RISAU','ROBOT','RUBAH','RUJUK','RUMAH','RUMIT','RUSAK','SABUK','SAINS','SAKSI','SALAH','SALAM','SAMAR','SARAT','SEDIA','SEGAR','SELAM','SEMAK','SENIN','SERAT','SERTA','SIDIK','SIGAP','SIKAT','SINAR','SOSOK','SUAMI','SUDAH','SULIT','SURAT','TABIR','TAMAT','TANAH','TANDA','TEKAD','TEKAN','TEKUN','TELAT','TEMPO','TENAR','TEPAT','TERAS','TERTB','TIDAK','TIANG','TIKUS','TIMUR','TITIK','TOKOH','TUGAS','TULAR','TULIS','TUMBA','TURUT','ULUNG','UMBUL','UNTUK','UPAYA','USAHA','UTAMA','WAKIL','WAJAH','WAJIB','WAJAR','WAKTU','WANGI','WARGA','WARNA','WISMA','YAKNI','ZAMAN'];
-
-  let currentLang = 'en';
-  let answer, guesses, currentGuess, currentRow, gameOverFlag, isAnimating;
-  let stats = JSON.parse(localStorage.getItem('wordle_stats') || '{"streak":0,"best":0}');
-
-  const savedSound = localStorage.getItem('wordle_sound');
-  soundEnabled = savedSound !== 'off';
-  updateSoundUI();
-
-  function getWordList() { return currentLang === 'id' ? WORDS_ID : WORDS_EN; }
-
-  function showScreen(name) {
-    screenHome.classList.toggle('screen--active', name === 'home');
-    screenGame.classList.toggle('screen--active', name === 'game');
-  }
-  function toggleSound() { soundEnabled = !soundEnabled; localStorage.setItem('wordle_sound', soundEnabled?'on':'off'); updateSoundUI(); if(soundEnabled)SFX.click(); }
-  function updateSoundUI() { $('btn-sound').textContent = soundEnabled ? '🔊' : '🔇'; }
-
-  function init() {
-    const words = getWordList();
-    answer = words[Math.floor(Math.random()*words.length)];
-    guesses = []; currentGuess = ''; currentRow = 0; gameOverFlag = false; isAnimating = false;
-    statusEl.textContent = '';
-    streakEl.textContent = stats.streak;
-    bestEl.textContent = stats.best;
-    langBadge.textContent = currentLang.toUpperCase();
-    buildGrid(); buildKeyboard();
-  }
-
-  function buildGrid() {
-    gridEl.innerHTML = '';
-    for (let r=0;r<6;r++) {
-      const row = document.createElement('div'); row.classList.add('grid-row');
-      for (let c=0;c<5;c++) { const cell = document.createElement('div'); cell.classList.add('grid-cell'); row.appendChild(cell); }
-      gridEl.appendChild(row);
+boot({
+  id: 'wordle',
+  captureLetters: true,
+  strings: {
+    en: {
+      'wo.daily': 'Daily word', 'wo.dailySub': 'Same word for everyone today', 'wo.free': 'Unlimited', 'wo.freeSub': 'New word every round',
+      'wo.lang': 'Word language', 'wo.langAuto': 'Same as site', 'wo.hard': 'Hard mode (revealed hints must be used)',
+      'wo.notWord': 'Not in the word list', 'wo.short': 'Need 5 letters', 'wo.hardMiss': 'Hard mode: use the hint {x}',
+      'wo.was': 'The word was {w}', 'wo.played': "You've already played today's word. Come back tomorrow or try Unlimited!",
+      'wo.streak': 'Streak', 'wo.max': 'Max streak', 'wo.winPct': 'Win %', 'wo.guesses': 'Guesses',
+      'wo.great': ['Genius!', 'Magnificent!', 'Impressive!', 'Splendid!', 'Great!', 'Phew!'].join('|'),
+      'wo.h1': 'Guess the hidden 5-letter word in 6 tries.', 'wo.h2': 'Green = right letter, right spot. Yellow = in the word, wrong spot. Grey = not in the word.',
+      'wo.h3': 'Only real words are accepted. Type on your keyboard or tap the keys.',
+    },
+    id: {
+      'wo.daily': 'Kata harian', 'wo.dailySub': 'Kata yang sama untuk semua hari ini', 'wo.free': 'Tanpa batas', 'wo.freeSub': 'Kata baru setiap ronde',
+      'wo.lang': 'Bahasa kata', 'wo.langAuto': 'Ikuti bahasa situs', 'wo.hard': 'Mode sulit (petunjuk yang terbuka wajib dipakai)',
+      'wo.notWord': 'Tidak ada di daftar kata', 'wo.short': 'Butuh 5 huruf', 'wo.hardMiss': 'Mode sulit: pakai petunjuk {x}',
+      'wo.was': 'Jawabannya {w}', 'wo.played': 'Kamu sudah memainkan kata hari ini. Kembali besok atau coba mode Tanpa batas!',
+      'wo.streak': 'Beruntun', 'wo.max': 'Beruntun maks', 'wo.winPct': '% Menang', 'wo.guesses': 'Tebakan',
+      'wo.great': ['Jenius!', 'Luar biasa!', 'Mengesankan!', 'Hebat!', 'Bagus!', 'Nyaris!'].join('|'),
+      'wo.h1': 'Tebak kata 5 huruf dalam 6 percobaan.', 'wo.h2': 'Hijau = huruf dan posisi benar. Kuning = ada di kata, posisi salah. Abu-abu = tidak ada.',
+      'wo.h3': 'Hanya kata yang benar-benar ada yang diterima. Ketik di keyboard atau tap tombol.',
+    },
+  },
+  modes: [{ id: 'daily', label: 'wo.daily', sub: 'wo.dailySub' }, { id: 'free', label: 'wo.free', sub: 'wo.freeSub' }],
+  options: [
+    { id: 'lang', type: 'select', label: 'wo.lang', def: 'auto', choices: [{ id: 'auto', label: 'wo.langAuto' }, { id: 'en', label: { en: 'English', id: 'Inggris' } }, { id: 'id', label: { en: 'Indonesian', id: 'Indonesia' } }] },
+    { id: 'hard', type: 'toggle', label: 'wo.hard', def: false },
+  ],
+  hud: [{ id: 'streak', label: 'wo.streak' }],
+  howTo: ['wo.h1', 'wo.h2', 'wo.h3'],
+  pausable: false,
+  create(api) {
+    const wl = api.options.lang === 'auto' ? api.lang() : api.options.lang;
+    const hard = !!api.options.hard;
+    const st = { streak: 0, maxStreak: 0, played: 0, won: 0, dist: [0, 0, 0, 0, 0, 0], daily: {}, ...api.data().extra };
+    api.hud('streak', st.streak);
+    const wrap = api.el('div', 'wo-wrap');
+    const grid = api.el('div', 'wo-grid');
+    const kb = api.el('div', 'wo-kb');
+    wrap.append(grid);
+    api.stage.appendChild(wrap);
+    api.controls.appendChild(kb);
+    const rows = [];
+    for (let r = 0; r < ROWS; r++) {
+      const row = api.el('div', 'wo-row');
+      for (let c = 0; c < LEN; c++) row.appendChild(api.el('div', 'wo-tile'));
+      grid.appendChild(row); rows.push(row);
     }
-  }
-
-  const ROWS_KEYS = ['QWERTYUIOP','ASDFGHJKL','ZXCVBNM'];
-  const keyStates = {};
-
-  function buildKeyboard() {
-    kbEl.innerHTML = '';
-    Object.keys(keyStates).forEach(k=>delete keyStates[k]);
-    ROWS_KEYS.forEach((row,ri)=>{
-      const kr = document.createElement('div'); kr.classList.add('kb-row');
-      if (ri===2) {
-        const enter = document.createElement('button'); enter.classList.add('key','wide'); enter.textContent='Enter';
-        enter.addEventListener('click', submitGuess); kr.appendChild(enter);
+    const keyEls = {};
+    const layout = ['QWERTYUIOP', 'ASDFGHJKL', '>ZXCVBNM<'];
+    for (const line of layout) {
+      const r = api.el('div', 'wo-kbrow');
+      for (const ch of line) {
+        const b = api.el('button', 'wo-key');
+        b.type = 'button';
+        if (ch === '>') { b.textContent = 'Enter'; b.classList.add('wide'); b.addEventListener('click', submit); }
+        else if (ch === '<') { b.innerHTML = api.icon('back'); b.classList.add('wide'); b.setAttribute('aria-label', 'Backspace'); b.addEventListener('click', back); }
+        else { b.textContent = ch; b.addEventListener('click', () => type(ch)); keyEls[ch] = b; }
+        r.appendChild(b);
       }
-      for (const ch of row) {
-        const k = document.createElement('button'); k.classList.add('key'); k.textContent=ch; k.dataset.key=ch;
-        k.addEventListener('click', ()=>typeLetter(ch)); kr.appendChild(k);
-      }
-      if (ri===2) {
-        const del = document.createElement('button'); del.classList.add('key','wide'); del.textContent='⌫';
-        del.addEventListener('click', deleteLetter); kr.appendChild(del);
-      }
-      kbEl.appendChild(kr);
-    });
-  }
-
-  function typeLetter(ch) {
-    if (gameOverFlag || currentGuess.length >= 5) return;
-    currentGuess += ch;
-    updateRow();
-    SFX.type();
-  }
-
-  function deleteLetter() {
-    if (gameOverFlag || currentGuess.length === 0) return;
-    currentGuess = currentGuess.slice(0,-1);
-    updateRow();
-    SFX.del();
-  }
-
-  function updateRow() {
-    const row = gridEl.children[currentRow];
-    for (let i=0;i<5;i++) {
-      const cell = row.children[i];
-      cell.textContent = currentGuess[i] || '';
-      cell.classList.toggle('filled', !!currentGuess[i]);
-    }
-  }
-
-  function submitGuess() {
-    if (gameOverFlag || isAnimating) return;
-    if (currentGuess.length !== 5) {
-      statusEl.textContent = currentLang === 'id' ? 'Perlu 5 huruf!' : 'Need 5 letters!';
-      SFX.wrong(); return;
+      kb.appendChild(r);
     }
 
-    isAnimating = true;
-    const row = gridEl.children[currentRow];
-    const result = evaluateGuess(currentGuess, answer);
-
-    result.forEach((state, i) => {
-      setTimeout(() => {
-        const cell = row.children[i];
-        cell.classList.add(state);
-        const ch = currentGuess[i];
-        const key = kbEl.querySelector(`[data-key="${ch}"]`);
-        if (key) {
-          if (state==='correct') key.className='key correct';
-          else if (state==='present' && !key.classList.contains('correct')) key.className='key present';
-          else if (state==='absent' && !key.classList.contains('correct') && !key.classList.contains('present')) key.className='key absent';
+    let answer = '', VALID = null, guesses = [], cur = '', busy = true, done = false;
+    const today = dateKey();
+    import(`./words-${wl}.js`).then(mod => {
+      VALID = mod.VALID;
+      if (api.mode === 'daily') {
+        const r = rng(hashString(`wordle-${wl}-${today}`));
+        answer = mod.ANSWERS[Math.floor(r() * mod.ANSWERS.length)].toUpperCase();
+        const prev = st.daily[`${wl}:${today}`];
+        if (prev) {
+          prev.guesses.forEach((g, i) => paint(i, g, evaluate(g, answer), false));
+          done = true; api.status(api.t('wo.played')); busy = false; return;
         }
-      }, i * 300);
-    });
-
-    setTimeout(() => {
-      isAnimating = false;
-      if (currentGuess === answer) {
-        statusEl.textContent = currentLang === 'id' ? '🎉 Benar!' : '🎉 You got it!';
-        stats.streak++; if(stats.streak>stats.best)stats.best=stats.streak;
-        localStorage.setItem('wordle_stats',JSON.stringify(stats));
-        streakEl.textContent=stats.streak;bestEl.textContent=stats.best;
-        gameOverFlag = true; SFX.win();
-        return;
-      }
-
-      guesses.push(currentGuess);
-      currentGuess = ''; currentRow++;
-
-      if (currentRow >= 6) {
-        statusEl.textContent = currentLang === 'id' ? `💀 Jawabannya: ${answer}` : `💀 It was: ${answer}`;
-        stats.streak=0; localStorage.setItem('wordle_stats',JSON.stringify(stats));
-        streakEl.textContent=0;
-        gameOverFlag = true; SFX.lose();
       } else {
-        SFX.correct();
+        answer = mod.ANSWERS[Math.floor(Math.random() * mod.ANSWERS.length)].toUpperCase();
       }
-    }, 5 * 300 + 100);
-  }
-
-  function evaluateGuess(guess, ans) {
-    const result = Array(5).fill('absent');
-    const ansArr = ans.split('');
-    const guessArr = guess.split('');
-    guessArr.forEach((ch,i) => { if(ch===ansArr[i]){result[i]='correct';ansArr[i]=null;guessArr[i]=null;} });
-    guessArr.forEach((ch,i) => { if(!ch)return; const idx=ansArr.indexOf(ch); if(idx>-1){result[i]='present';ansArr[idx]=null;} });
-    return result;
-  }
-
-  // Keyboard
-  document.addEventListener('keydown', e => {
-    if (gameOverFlag) return;
-    if (e.key === 'Enter') submitGuess();
-    else if (e.key === 'Backspace') deleteLetter();
-    else if (/^[a-zA-Z]$/.test(e.key)) typeLetter(e.key.toUpperCase());
-  });
-
-  // Language select cards
-  document.querySelectorAll('.mode-card').forEach(card => {
-    card.addEventListener('click', () => {
-      currentLang = card.dataset.lang;
-      SFX.click();
-      showScreen('game');
-      init();
+      busy = false;
     });
-  });
 
-  $('btn-back').addEventListener('click', () => { SFX.click(); showScreen('home'); });
-  $('btn-new').addEventListener('click', () => { SFX.click(); init(); });
-  $('btn-sound').addEventListener('click', toggleSound);
-})();
+    function evaluate(g, ans) {
+      const res = Array(LEN).fill('absent'), pool = ans.split('');
+      for (let i = 0; i < LEN; i++) if (g[i] === ans[i]) { res[i] = 'correct'; pool[i] = null; }
+      for (let i = 0; i < LEN; i++) {
+        if (res[i] === 'correct') continue;
+        const k = pool.indexOf(g[i]);
+        if (k >= 0) { res[i] = 'present'; pool[k] = null; }
+      }
+      return res;
+    }
+    const rank = { absent: 1, present: 2, correct: 3 };
+    function paint(r, word, res, animate) {
+      const row = rows[r];
+      for (let i = 0; i < LEN; i++) {
+        const tile = row.children[i];
+        tile.textContent = word[i];
+        tile.classList.add('filled');
+        const apply = () => {
+          tile.classList.add(res[i], 'rev');
+          const k = keyEls[word[i]];
+          if (k && (rank[res[i]] > (rank[k.dataset.s] || 0))) { k.dataset.s = res[i]; k.className = 'wo-key ' + res[i]; }
+        };
+        if (animate) { tile.style.animationDelay = `${i * 0.28}s`; tile.classList.add('flip'); setTimeout(apply, i * 280 + 140); }
+        else apply();
+      }
+    }
+    function drawCur() {
+      const row = rows[guesses.length];
+      if (!row) return;
+      for (let i = 0; i < LEN; i++) { const t = row.children[i]; t.textContent = cur[i] || ''; t.classList.toggle('filled', !!cur[i]); }
+    }
+    function type(ch) { if (busy || done || cur.length >= LEN) return; cur += ch; api.sfx('tap'); drawCur(); }
+    function back() { if (busy || done || !cur) return; cur = cur.slice(0, -1); api.sfx('move'); drawCur(); }
+    function shake(msg) {
+      const row = rows[guesses.length];
+      row.classList.remove('shake'); void row.offsetWidth; row.classList.add('shake');
+      api.toast(msg, { duration: 1400 }); api.sfx('wrong');
+    }
+    function hardCheck(g) {
+      for (let r = 0; r < guesses.length; r++) {
+        const res = evaluate(guesses[r], answer);
+        for (let i = 0; i < LEN; i++) {
+          if (res[i] === 'correct' && g[i] !== guesses[r][i]) return `${guesses[r][i]} (${i + 1})`;
+          if (res[i] === 'present' && !g.includes(guesses[r][i])) return guesses[r][i];
+        }
+      }
+      return null;
+    }
+    function submit() {
+      if (busy || done) return;
+      if (cur.length < LEN) return shake(api.t('wo.short'));
+      if (!VALID.has(cur.toLowerCase())) return shake(api.t('wo.notWord'));
+      if (hard) { const miss = hardCheck(cur); if (miss) return shake(api.t('wo.hardMiss', { x: miss })); }
+      busy = true;
+      const g = cur, res = evaluate(g, answer), r = guesses.length;
+      paint(r, g, res, true);
+      guesses.push(g); cur = '';
+      api.sfx('flip');
+      setTimeout(() => {
+        busy = false;
+        const won = g === answer;
+        if (won || guesses.length === ROWS) finish(won);
+        else api.sfx('tap');
+      }, LEN * 280 + 300);
+    }
+    function finish(won) {
+      done = true;
+      st.played++;
+      if (won) { st.won++; st.streak++; st.maxStreak = Math.max(st.maxStreak, st.streak); st.dist[guesses.length - 1]++; }
+      else st.streak = 0;
+      if (api.mode === 'daily') st.daily[`${wl}:${today}`] = { guesses: guesses.slice(), won };
+      const keys = Object.keys(st.daily);
+      if (keys.length > 60) keys.sort().slice(0, keys.length - 60).forEach(k => delete st.daily[k]);
+      api.saveExtra(st);
+      api.hud('streak', st.streak);
+      const art = guesses.map(g => evaluate(g, answer).map(s => s === 'correct' ? '🟩' : s === 'present' ? '🟨' : '⬛').join('')).join('\n');
+      const head = `MaRgames Wordle ${wl.toUpperCase()} ${api.mode === 'daily' ? today : ''} ${won ? guesses.length : 'X'}/6${hard ? '*' : ''}`;
+      if (won) { api.sfx('win'); rows[guesses.length - 1].classList.add('bounce'); }
+      else api.sfx('lose');
+      api.end({
+        won, title: won ? api.t('wo.great').split('|')[guesses.length - 1] : null,
+        message: won ? null : api.t('wo.was', { w: answer }), art, shareText: `${head}\n${art}`,
+        stats: [['wo.guesses', won ? `${guesses.length}/6` : 'X/6'], ['wo.streak', st.streak], ['wo.max', st.maxStreak], ['wo.winPct', Math.round(st.won / st.played * 100) + '%']],
+        delay: won ? 1200 : 900,
+      });
+    }
+
+    api.onKey(e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'Enter') { e.preventDefault(); submit(); }
+      else if (e.key === 'Backspace') { e.preventDefault(); back(); }
+      else if (/^[a-zA-Z]$/.test(e.key)) type(e.key.toUpperCase());
+    });
+    return {};
+  },
+});

@@ -1,73 +1,24 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Flappy Bird — MaRgames</title>
-  <meta name="description" content="Play Flappy Bird with modern design!">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css">
-  <link rel="icon" href="../logo.png">
-  <link rel="manifest" href="../manifest.json">
-  <meta name="theme-color" content="#07070d">
-  <link rel="apple-touch-icon" href="../logo.png">
+  <meta name="description" content="Tap to fly through the asteroid gates. Free to play in your browser on MaRgames — no downloads, works offline.">
+  <meta name="theme-color" content="#05060f">
+  <link rel="icon" href="/assets/icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/assets/icons/icon-192.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Flappy Bird — MaRgames">
+  <meta property="og:description" content="Tap to fly through the asteroid gates">
+  <meta property="og:image" content="/assets/og.png">
+  <link rel="preload" href="/assets/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="/core/theme-init.js"></script>
+  <link rel="stylesheet" href="/core/core.css">
+  <script type="module" src="/flappybird/game.js"></script>
 </head>
 <body>
-  <div id="screen-home" class="screen screen--active">
-    <div class="home">
-      <div class="home__hero">
-        <div class="home__logo">🐦</div>
-        <h1 class="home__title">Flappy <span class="accent">Bird</span></h1>
-        <p class="home__subtitle">Tap to fly through pipes!</p>
-        <p class="home__author">by <span class="accent">MaRnevorget</span></p>
-      </div>
-      <button class="play-card" id="btn-home-play">
-        <span class="play-card__emoji">▶</span>
-        <div class="play-card__info"><h3>Play Flappy Bird</h3><p>Tap or press Space to fly</p></div>
-      </button>
-      <div class="home__howto">
-        <h2 class="section-label">How to Play</h2>
-        <div class="howto-grid">
-          <div class="howto-item"><span>👆</span><p>Tap / Space to flap</p></div>
-          <div class="howto-item"><span>🚫</span><p>Avoid the pipes</p></div>
-          <div class="howto-item"><span>⬆️</span><p>Don't fall down</p></div>
-          <div class="howto-item"><span>🏆</span><p>Beat the high score!</p></div>
-        </div>
-      </div>
-      <a href="../" class="home__back">🏠 Back to Dashboard</a>
-    </div>
-  </div>
-
-  <div id="screen-game" class="screen">
-    <div class="app">
-      <div class="topbar">
-        <button class="btn-icon" id="btn-back" title="Back">←</button>
-        <h1 class="topbar__title">🐦 <span class="accent">Flappy Bird</span></h1>
-        <div class="topbar__right">
-          <button class="btn-icon" id="btn-sound" title="Sound">🔊</button>
-          <button class="btn-icon" id="btn-pause" title="Pause">⏸</button>
-          <button class="btn-icon" id="btn-new" title="Restart">🔄</button>
-        </div>
-      </div>
-      <div class="stats-bar">
-        <div class="stat"><span class="stat-label">Score</span><span class="stat-val" id="score">0</span></div>
-        <div class="stat"><span class="stat-label">Best</span><span class="stat-val" id="best">0</span></div>
-      </div>
-      <div class="canvas-wrap">
-        <canvas id="canvas"></canvas>
-        <div class="overlay" id="overlay">
-          <div class="overlay__content">
-            <div class="overlay__emoji" id="ov-emoji">🐦</div>
-            <h2 id="ov-title">Ready?</h2>
-            <p id="ov-msg">Tap or press Space to fly!</p>
-            <button class="btn-play" id="btn-start">▶ Play</button>
-          </div>
-        </div>
-      </div>
-      <p class="brand">by <strong class="accent">MaRnevorget</strong></p>
-    </div>
-  </div>
-  <script src="game.js"></script>
+  <noscript><p style="text-align:center;padding:24px">Flappy Bird needs JavaScript. <a href="/">MaRgames</a></p></noscript>
 </body>
 </html>

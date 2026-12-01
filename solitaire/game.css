@@ -1,0 +1,24 @@
+.stage:has(.so-board) { place-items: start center; }
+.so-board { position: relative; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; }
+.so-slot { position: absolute; left: 0; top: 0; border-radius: calc(var(--cw) * .1); border: 2px dashed rgba(160, 170, 255, .22); }
+.so-slot.stock { border-style: solid; background: radial-gradient(circle, rgba(124, 92, 255, .18), transparent 70%); cursor: pointer; }
+.so-slot.stock::after { content: '↻'; position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-2); font-size: calc(var(--cw) * .4); }
+.so-slot.found::after { content: attr(data-suit); position: absolute; inset: 0; display: grid; place-items: center; color: rgba(160, 170, 255, .25); font-size: calc(var(--cw) * .5); }
+.so-card {
+  position: absolute; left: 0; top: 0; width: var(--cw); height: calc(var(--cw) * 1.4); border-radius: calc(var(--cw) * .1);
+  transition: transform .18s ease; cursor: grab; will-change: transform;
+  background: repeating-linear-gradient(45deg, rgba(255, 255, 255, .06) 0 6px, transparent 6px 12px), linear-gradient(145deg, #6d4dff, #2c1f7a);
+  border: 1px solid rgba(255, 255, 255, .25); box-shadow: 0 2px 6px rgba(0, 0, 0, .35);
+}
+.so-card > span { display: none; }
+.so-card.up { background: #f4f6ff; border-color: #cfd5f5; color: #1b2040; }
+.so-card.up > span { display: block; }
+.so-card.red.up { color: #db2777; }
+.so-c1, .so-c2 { position: absolute; font-family: var(--font-display); font-weight: 700; font-size: calc(var(--cw) * .26); line-height: 1; text-align: center; }
+.so-c1 { top: 5%; left: 7%; } .so-c2 { bottom: 5%; right: 7%; transform: rotate(180deg); }
+.so-c1 i, .so-c2 i { display: block; font-style: normal; font-size: .8em; }
+.so-big { position: absolute; inset: 0; display: grid !important; place-items: center; font-size: calc(var(--cw) * .55); opacity: .9; }
+.so-card:not(.up) .so-big { display: none !important; }
+.so-card.drag { transition: none; cursor: grabbing; box-shadow: 0 12px 24px rgba(0, 0, 0, .5); }
+.so-card.nope { animation: so-nope .3s; }
+@keyframes so-nope { 25% { margin-left: -4px; } 75% { margin-left: 4px; } }

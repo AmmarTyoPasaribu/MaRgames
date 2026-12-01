@@ -1,142 +1,112 @@
-/* Math Quiz — Game Engine + SFX */
-(() => {
-  'use strict';
+/* Math Quiz — fixes: answer buttons lock after a choice (tapping repeatedly no longer scores many times),
+ * division is included as advertised. Adds difficulty levels, survival mode, keyboard answers (1–4). */
+import { boot } from '../core/shell.js';
+import { randInt, shuffle } from '../core/util.js';
 
-  const pc = document.getElementById('bg-particles');
-  for (let i = 0; i < 25; i++) { const p = document.createElement('div'); p.classList.add('particle'); const s = Math.random()*4+2; p.style.cssText = `width:${s}px;height:${s}px;left:${Math.random()*100}%;top:${Math.random()*100}%;--dur:${Math.random()*6+4}s;--del:${Math.random()*5}s`; pc.appendChild(p); }
-
-  let audioCtx = null, soundEnabled = true;
-  function getAudioCtx() { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); return audioCtx; }
-  function playTone(f,d,t='sine',v=0.15){ if(!soundEnabled)return; try{const c=getAudioCtx(),o=c.createOscillator(),g=c.createGain();o.type=t;o.frequency.setValueAtTime(f,c.currentTime);g.gain.setValueAtTime(v,c.currentTime);g.gain.exponentialRampToValueAtTime(0.001,c.currentTime+d);o.connect(g);g.connect(c.destination);o.start(c.currentTime);o.stop(c.currentTime+d);}catch(e){} }
-  const SFX = {
-    click()   { playTone(600, 0.08, 'square', 0.08); },
-    correct() { playTone(880, 0.1, 'sine', 0.12); setTimeout(()=>playTone(1100,0.08,'sine',0.1),60); },
-    wrong()   { playTone(200, 0.2, 'square', 0.1); },
-    tick()    { playTone(1000, 0.03, 'sine', 0.05); },
-    over()    { [400,350,300,200].forEach((f,i)=>setTimeout(()=>playTone(f,0.25,'sine',0.1),i*120)); },
-  };
-
-  const $ = id => document.getElementById(id);
-  const screenHome = $('screen-home'), screenGame = $('screen-game');
-  const scoreEl = $('score'), timerEl = $('timer'), bestEl = $('best');
-  const questionEl = $('question'), answersEl = $('answers'), streakEl = $('streak');
-  const overlay = $('overlay');
-  overlay.classList.remove('active'); // ensure hidden on page load
-
-  let score, best, timer, interval, streak, running;
-  best = parseInt(localStorage.getItem('mathquiz_best') || '0');
-  bestEl.textContent = best;
-
-  const savedSound = localStorage.getItem('mathquiz_sound');
-  soundEnabled = savedSound !== 'off';
-  updateSoundUI();
-
-  function showScreen(name) {
-    screenHome.classList.toggle('screen--active', name === 'home');
-    screenGame.classList.toggle('screen--active', name === 'game');
-    if (name === 'home') { running = false; clearInterval(interval); }
+export function makeQuestion(level, r = Math.random) {
+  const ops = level === 'easy' ? ['+', '−'] : level === 'medium' ? ['+', '−', '×', '÷'] : ['+', '−', '×', '÷'];
+  const op = ops[Math.floor(r() * ops.length)];
+  const big = level === 'hard' ? 3 : level === 'medium' ? 2 : 1;
+  let a, b, ans;
+  if (op === '+') { a = randInt(2, 20 * big * big, r); b = randInt(2, 20 * big * big, r); ans = a + b; }
+  else if (op === '−') { a = randInt(5, 25 * big * big, r); b = randInt(1, a, r); ans = a - b; }
+  else if (op === '×') { a = randInt(2, 6 + 3 * big, r); b = randInt(2, 6 + 3 * big, r); ans = a * b; }
+  else { b = randInt(2, 5 + 3 * big, r); ans = randInt(2, 5 + 3 * big, r); a = b * ans; }
+  const choices = new Set([ans]);
+  const spread = Math.max(3, Math.round(Math.abs(ans) * 0.15));
+  while (choices.size < 4) {
+    const d = randInt(1, spread, r) * (r() < 0.5 ? -1 : 1);
+    const c = op === '×' && r() < 0.4 ? ans + (r() < 0.5 ? a : -a) : ans + d;
+    if (c >= 0 && c !== ans) choices.add(c);
   }
-  function toggleSound() { soundEnabled = !soundEnabled; localStorage.setItem('mathquiz_sound', soundEnabled?'on':'off'); updateSoundUI(); if(soundEnabled) SFX.click(); }
-  function updateSoundUI() { $('btn-sound').textContent = soundEnabled ? '🔊' : '🔇'; }
+  return { text: `${a} ${op} ${b}`, ans, choices: shuffle([...choices], r) };
+}
 
-  function genQuestion() {
-    const ops = ['+', '-', '×'];
-    const op = ops[Math.floor(Math.random() * ops.length)];
-    let a, b, answer;
-    if (op === '+') { a = Math.floor(Math.random()*50)+1; b = Math.floor(Math.random()*50)+1; answer = a+b; }
-    else if (op === '-') { a = Math.floor(Math.random()*50)+10; b = Math.floor(Math.random()*a)+1; answer = a-b; }
-    else { a = Math.floor(Math.random()*12)+2; b = Math.floor(Math.random()*12)+2; answer = a*b; }
-    return { text: `${a} ${op} ${b} = ?`, answer };
-  }
-
-  function showQuestion() {
-    const q = genQuestion();
-    questionEl.textContent = q.text;
-    questionEl.classList.remove('correct', 'wrong');
-    const choices = [q.answer];
-    let attempts = 0;
-    while (choices.length < 4 && attempts < 200) {
-      attempts++;
-      const range = 5 + Math.floor(attempts/10);
-      const offset = Math.floor(Math.random()*range*2)-range;
-      const wrong = q.answer + (offset === 0 ? (Math.random()>0.5?1:-1) : offset);
-      if (!choices.includes(wrong) && wrong >= 0) choices.push(wrong);
-    }
-    let fallback = 0;
-    while (choices.length < 4) {
-      if (!choices.includes(fallback)) choices.push(fallback);
-      fallback++;
-    }
-    choices.sort(() => Math.random() - 0.5);
-    answersEl.innerHTML = '';
-    choices.forEach(c => {
-      const btn = document.createElement('button');
-      btn.className = 'answer-btn';
-      btn.textContent = c;
-      btn.addEventListener('click', () => {
-        if (!running) return;
-        if (c === q.answer) {
-          score += 10 + streak * 2;
-          streak++;
-          scoreEl.textContent = score;
-          streakEl.textContent = streak > 1 ? `🔥 ${streak} streak!` : '';
-          questionEl.classList.add('correct');
-          SFX.correct();
-        } else {
-          streak = 0;
-          streakEl.textContent = '';
-          questionEl.classList.add('wrong');
-          SFX.wrong();
-        }
-        setTimeout(showQuestion, 300);
-      });
-      answersEl.appendChild(btn);
+boot({
+  id: 'mathquiz',
+  strings: {
+    en: {
+      'mq.easySub': '60 s · addition & subtraction', 'mq.mediumSub': '60 s · all four operations', 'mq.hardSub': '60 s · bigger numbers',
+      'mq.survival': 'Survival', 'mq.survivalSub': '3 lives · less time per question',
+      'mq.correct': 'Correct', 'mq.h1': 'Pick the right answer as fast as you can.', 'mq.h2': 'Answer streaks give bonus points.',
+      'mq.h3': 'Keyboard: press 1–4 to choose an answer.', 'mq.answered': 'Answered',
+    },
+    id: {
+      'mq.easySub': '60 dtk · tambah & kurang', 'mq.mediumSub': '60 dtk · keempat operasi', 'mq.hardSub': '60 dtk · angka lebih besar',
+      'mq.survival': 'Bertahan', 'mq.survivalSub': '3 nyawa · waktu per soal makin singkat',
+      'mq.correct': 'Benar', 'mq.h1': 'Pilih jawaban yang benar secepat mungkin.', 'mq.h2': 'Jawaban benar beruntun memberi bonus poin.',
+      'mq.h3': 'Keyboard: tekan 1–4 untuk memilih jawaban.', 'mq.answered': 'Dijawab',
+    },
+  },
+  modes: [
+    { id: 'easy', label: 'mode.easy', sub: 'mq.easySub' }, { id: 'medium', label: 'mode.medium', sub: 'mq.mediumSub' },
+    { id: 'hard', label: 'mode.hard', sub: 'mq.hardSub' }, { id: 'survival', label: 'mq.survival', sub: 'mq.survivalSub' },
+  ],
+  hud: [{ id: 'score', label: 'hud.score' }, { id: 'time', label: 'hud.time' }, { id: 'streak', label: 'hud.streak' }],
+  howTo: ['mq.h1', 'mq.h2', 'mq.h3'],
+  create(api) {
+    const survival = api.mode === 'survival';
+    const level = survival ? 'medium' : api.mode;
+    if (survival) api.hudLabel('time', 'hud.lives');
+    let score = 0, streak = 0, right = 0, total = 0, lives = 3, timeLeft = 60, q = null, locked = false, over = false, qTime = 0, qLimit = 8;
+    const wrap = api.el('div', 'mq-wrap');
+    const bar = api.el('div', 'mq-bar', '<i></i>');
+    const qEl = api.el('div', 'mq-q');
+    const ans = api.el('div', 'mq-answers');
+    wrap.append(bar, qEl, ans);
+    api.stage.appendChild(wrap);
+    const btns = [0, 1, 2, 3].map(k => {
+      const b = api.el('button', 'mq-ans'); b.type = 'button';
+      b.addEventListener('click', () => choose(k));
+      ans.appendChild(b); return b;
     });
-  }
-
-  function startTimer() {
-    timer = 60;
-    timerEl.textContent = timer;
-    interval = setInterval(() => {
-      timer--;
-      timerEl.textContent = timer;
-      if (timer <= 10) SFX.tick();
-      if (timer <= 0) { clearInterval(interval); gameOver(); }
-    }, 1000);
-  }
-
-  function gameOver() {
-    running = false;
-    if (score > best) { best = score; bestEl.textContent = best; localStorage.setItem('mathquiz_best', String(best)); }
-    SFX.over();
-    $('ov-emoji').textContent = '🏆';
-    $('ov-title').textContent = 'Time\'s Up!';
-    $('ov-msg').textContent = `Score: ${score} | Best: ${best}`;
-    overlay.classList.add('active');
-  }
-
-  function startGame() {
-    overlay.classList.remove('active');
-    score = 0; streak = 0;
-    scoreEl.textContent = 0; streakEl.textContent = '';
-    running = true;
-    showQuestion();
-    startTimer();
-  }
-
-  function showGameScreen() {
-    SFX.click(); showScreen('game');
-    score = 0; scoreEl.textContent = 0; timerEl.textContent = '60'; streakEl.textContent = '';
-    answersEl.innerHTML = '';
-    questionEl.textContent = 'Ready?';
-    $('ov-emoji').textContent = '🧮'; $('ov-title').textContent = 'Ready?';
-    $('ov-msg').textContent = 'Answer as many as you can in 60s!';
-    overlay.classList.add('active'); running = false;
-  }
-
-  $('btn-home-play').addEventListener('click', showGameScreen);
-  $('btn-start').addEventListener('click', startGame);
-  $('btn-back').addEventListener('click', () => { SFX.click(); clearInterval(interval); showScreen('home'); });
-  $('btn-new').addEventListener('click', () => { clearInterval(interval); showGameScreen(); });
-  $('btn-sound').addEventListener('click', toggleSound);
-})();
+    function next() {
+      q = makeQuestion(survival ? (right > 15 ? 'hard' : 'medium') : level);
+      qEl.textContent = `${q.text} = ?`;
+      qEl.className = 'mq-q';
+      btns.forEach((b, k) => { b.innerHTML = `<small>${k + 1}</small>${api.fmt(q.choices[k])}`; b.className = 'mq-ans'; b.disabled = false; });
+      locked = false; qTime = 0;
+      qLimit = Math.max(3, 8 - right * 0.15);
+    }
+    function hud() {
+      api.hud('score', score); api.hud('streak', streak);
+      api.hud('time', survival ? lives : Math.ceil(timeLeft));
+    }
+    function choose(k) {
+      if (locked || over || !api.isPlaying()) return;
+      locked = true; total++;
+      btns.forEach(b => { b.disabled = true; });
+      const ok = q.choices[k] === q.ans;
+      btns[q.choices.indexOf(q.ans)].classList.add('right');
+      if (ok) {
+        right++; streak++; score += 10 + Math.min(streak, 10) * 2 + (survival ? Math.round(Math.max(0, qLimit - qTime)) : 0);
+        qEl.classList.add('ok'); api.sfx('correct'); api.haptic(8);
+      } else {
+        if (k >= 0) btns[k].classList.add('wrong');
+        streak = 0; qEl.classList.add('bad'); api.sfx('wrong'); api.haptic(40);
+        if (survival) { lives--; if (lives <= 0) { hud(); return finish(); } }
+      }
+      hud();
+      api.after(ok ? 350 : 750, () => { if (!over) next(); });
+    }
+    function finish() {
+      over = true; api.sfx('over');
+      api.end({ score, stats: [['mq.correct', `${right}/${total}`], ['hud.streak', streak]] });
+    }
+    api.loop(dt => {
+      if (over) return;
+      if (survival) {
+        if (!locked) { qTime += dt; bar.firstChild.style.width = `${Math.max(0, 1 - qTime / qLimit) * 100}%`; if (qTime >= qLimit) choose(-1); }
+      } else {
+        timeLeft -= dt;
+        bar.firstChild.style.width = `${Math.max(0, timeLeft / 60) * 100}%`;
+        if (timeLeft <= 5 && Math.ceil(timeLeft) !== Math.ceil(timeLeft + dt)) api.sfx('tick');
+        if (Math.ceil(timeLeft) !== Math.ceil(timeLeft + dt)) hud();
+        if (timeLeft <= 0) finish();
+      }
+    });
+    api.onKey(e => { if (e.key >= '1' && e.key <= '4') choose(+e.key - 1); });
+    next(); hud();
+    return {};
+  },
+});

@@ -1,0 +1,9 @@
+.ws-board { max-width: 560px; position: relative; display: grid; grid-template-columns: repeat(var(--n), 1fr); grid-template-rows: repeat(var(--n), 1fr); border-radius: 18px; background: var(--surface-solid); border: 1px solid var(--border-strong); touch-action: none; user-select: none; -webkit-user-select: none; padding: 4px; }
+.ws-svg { position: absolute; inset: 4px; width: calc(100% - 8px); height: calc(100% - 8px); pointer-events: none; }
+.ws-svg line { stroke-linecap: round; stroke-width: .72; }
+.ws-found { opacity: .38; }
+.ws-live { stroke: var(--accent-2); opacity: .45; display: none; }
+.ws-cell { display: grid; place-items: center; font-family: var(--font-display); font-weight: 700; font-size: calc(min(var(--sw, 94vw), var(--sh, 60vh), 560px) / var(--n) * .5); position: relative; z-index: 1; }
+.ws-list { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 10px; max-width: 560px; }
+.ws-list span { font-family: var(--font-mono); font-weight: 600; font-size: .85rem; padding: 3px 8px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); }
+.ws-list span.got { text-decoration: line-through; opacity: .45; }
